@@ -1,0 +1,6 @@
+uploads/reports/*
+uploads/proof/*
+!uploads/reports/.gitkeep
+!uploads/proof/.gitkeep
+*.log
+.DS_Store
