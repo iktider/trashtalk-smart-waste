@@ -1,9 +1,10 @@
 <?php
 /**
  * includes/navbar.php  -  ROLE-BASED MENU (owner: Member 1)
+ * NOTE: this file uses the private names $navRole and $navMenus so it never overwrites a variable of the page that includes it.
  * When you add a page, add its link to YOUR role's list below (tell Member 1 or edit only your own lines).
  */
-$menus = [
+$navMenus = [
     ROLE_USER => [
         'Dashboard'      => 'citizen/dashboard.php',        // M2
         'Report Waste'   => 'citizen/report_new.php',       // M2
@@ -35,14 +36,14 @@ $menus = [
         'Profile'        => 'collector/profile.php',        // M3
     ],
 ];
-$role = current_role();
+$navRole = current_role();
 ?>
 <header class="site-header">
   <div class="container nav-wrap">
-    <a class="brand" href="<?= e(url($role ? dashboard_path($role) : 'index.php')) ?>">TrashTalk</a>
+    <a class="brand" href="<?= e(url($navRole ? dashboard_path($navRole) : 'index.php')) ?>">TrashTalk</a>
     <nav class="menu">
-      <?php if ($role && isset($menus[$role])): ?>
-        <?php foreach ($menus[$role] as $label => $path): ?>
+      <?php if ($navRole && isset($navMenus[$navRole])): ?>
+        <?php foreach ($navMenus[$navRole] as $label => $path): ?>
           <a href="<?= e(url($path)) ?>"><?= e($label) ?></a>
         <?php endforeach; ?>
         <a class="notif-link" href="<?= e(url('notifications.php')) ?>">

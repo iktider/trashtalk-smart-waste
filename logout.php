@@ -4,18 +4,16 @@
  * OWNER   : Member 1
  * WHO     : Any logged-in person
  * KIND    : action
- * PURPOSE : Ends the session.
- * TABLES  : (none)
- * USES    : auth.php
- * TODO    :
- *   1. Call logout_session() then redirect to login.php
+ * PURPOSE : End the session and go back to the login page.
+ * STATUS  : DONE (Member 1)
+ * The navbar uses a normal link, so this file accepts GET as well as POST.
  */
 require_once __DIR__ . '/includes/auth.php';
-require_login();
 
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); exit('POST only'); }
-csrf_verify();
+logout_session();
 
-// TODO (Member 1): do the work (see the TODO list at the top), then:
-flash_set('info', 'Logout: not implemented yet.');
-redirect(dashboard_path(current_role() ?? ROLE_USER));
+// Start a brand-new session only to carry the "logged out" message to the login page.
+session_id(bin2hex(random_bytes(16)));
+session_start();
+flash_set('success', 'You have been logged out.');
+redirect('login.php');
