@@ -27,6 +27,11 @@ define('MAX_UPLOAD_BYTES',   2 * 1024 * 1024);          // 2 MB
 // Secret key needed to register an administrator account
 define('ADMIN_SECRET_KEY', 'TrashTalk@2026');
 
+// Password reset
+define('RESET_TOKEN_MINUTES', 60);       // how long a reset link works
+define('RESET_LINK_ON_SCREEN', true);    // true = demo mode: show the link on the page (there is no mail server).
+                                         // With a real mail server set this to false and e-mail the link instead.
+
 // Points rules (change here only)
 define('POINTS_PER_REPORT', 10);   // admin approves / completes a report
 define('POINTS_PER_EVENT',  20);   // citizen marked "attended" at a clean-up event
