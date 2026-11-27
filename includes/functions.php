@@ -119,3 +119,17 @@ function fmt_date(?string $dt, string $format = 'd M Y, h:i A'): string
 {
     return $dt ? date($format, strtotime($dt)) : '-';
 }
+
+/* ---------- password rule (register, reset password, admin registration all use it) ----------
+ * Returns a list of error messages. An empty list means the password is accepted.            */
+function validate_new_password(string $password, string $confirm): array
+{
+    $errors = [];
+    if (strlen($password) < 8 || !preg_match('/[A-Za-z]/', $password) || !preg_match('/\d/', $password)) {
+        $errors[] = 'Password must be at least 8 characters and contain a letter and a number.';
+    }
+    if ($password !== $confirm) {
+        $errors[] = 'The two passwords do not match.';
+    }
+    return $errors;
+}

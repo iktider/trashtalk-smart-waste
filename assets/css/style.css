@@ -58,3 +58,16 @@ th { background: #eef2f6; font-size: .85rem; text-transform: uppercase; letter-s
 .todo { background: #fff8e1; border-left: 4px solid var(--warn); padding: 10px 14px; border-radius: 6px; }
 .site-footer { text-align: center; color: var(--muted); padding: 20px 0; font-size: .85rem; }
 @media (max-width: 640px) { .nav-wrap { flex-direction: column; align-items: flex-start; } }
+
+/* ---- admin tables and small forms (added for admin master-data pages, owner: Member 1) ---- */
+.page-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.page-head h1 { margin: 0; }
+.btn-sm { padding: 4px 12px; font-size: .85rem; }
+.row-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.row-actions form { margin: 0; }
+.form-inline { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+.form-inline > div { flex: 1 1 200px; }
+.form-inline label { margin-top: 0; }
+.muted { color: var(--muted); }
+.count-pill { display: inline-block; background: #eef2f6; border-radius: 999px; padding: 1px 9px; font-size: .78rem; margin: 0 4px 4px 0; }
+.count-pill.zero { opacity: .5; }

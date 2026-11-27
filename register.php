@@ -38,12 +38,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $len($email) > 150) {
         $errors[] = 'Please enter a valid email address.';
     }
-    if (strlen($password) < 8 || !preg_match('/[A-Za-z]/', $password) || !preg_match('/\d/', $password)) {
-        $errors[] = 'Password must be at least 8 characters and contain a letter and a number.';
-    }
-    if ($password !== $confirm) {
-        $errors[] = 'The two passwords do not match.';
-    }
+    $errors = array_merge($errors, validate_new_password($password, $confirm));
 
     if (!$errors) {
         $pdo = db_main();
