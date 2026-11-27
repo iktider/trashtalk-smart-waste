@@ -3,14 +3,12 @@
  * FILE    : admin/user_toggle.php
  * OWNER   : Member 1
  * WHO     : Administrator (logged in)
- * KIND    : action
- * PURPOSE : Activate or deactivate one citizen.
+ * KIND    : action (POST only)
+ * PURPOSE : Activate or deactivate one citizen. A deactivated citizen cannot log in, and a citizen who is
+ *           already logged in is logged out on the next page (see require_login in includes/auth.php).
  * TABLES  : users
- * USES    : functions.php csrf_verify()
- * TODO    :
- *   1. Verify CSRF, read user_id, flip status active/inactive
- *   2. NEVER delete users (it would break reports and rewards); deactivate instead
- *   3. Redirect back with a flash message
+ * STATUS  : DONE (Member 1)
+ * NEVER delete a user: reports, points and the rewards copy in the other database depend on the row.
  */
 require_once __DIR__ . '/../includes/auth.php';
 require_login(ROLE_ADMIN);
@@ -18,6 +16,23 @@ require_login(ROLE_ADMIN);
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); exit('POST only'); }
 csrf_verify();
 
-// TODO (Member 1): do the work (see the TODO list at the top), then:
-flash_set('info', 'Toggle User Status: not implemented yet.');
-redirect(dashboard_path(current_role() ?? ROLE_USER));
+$id = (int)post('user_id');
+// Go back to the same filtered list, but only to our own users page (no open redirect).
+$return = post('return');
+if (!preg_match('#^admin/users\.php(\?[A-Za-z0-9=&%_.+\-]*)?$#', $return)) {
+    $return = 'admin/users.php';
+}
+
+$pdo = db_main();
+$st  = $pdo->prepare('SELECT name, status FROM users WHERE user_id = ?');
+$st->execute([$id]);
+$user = $st->fetch();
+
+if (!$user) {
+    flash_set('error', 'That citizen does not exist.');
+} else {
+    $new = $user['status'] === 'active' ? 'inactive' : 'active';
+    $pdo->prepare('UPDATE users SET status = ? WHERE user_id = ?')->execute([$new, $id]);
+    flash_set('success', $user['name'] . ' is now ' . $new . '.');
+}
+redirect($return);

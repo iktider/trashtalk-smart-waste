@@ -10,10 +10,4 @@
  */
 require_once __DIR__ . '/includes/auth.php';
 
-logout_session();
-
-// Start a brand-new session only to carry the "logged out" message to the login page.
-session_id(bin2hex(random_bytes(16)));
-session_start();
-flash_set('success', 'You have been logged out.');
-redirect('login.php');
+logout_with_message('success', 'You have been logged out.');
