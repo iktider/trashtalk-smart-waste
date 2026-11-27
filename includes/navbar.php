@@ -14,6 +14,7 @@ $navMenus = [
         'Rewards'        => 'citizen/rewards.php',          // M4
         'Leaderboard'    => 'citizen/leaderboard.php',      // M4
         'Recycling Tips' => 'citizen/recycling_tips.php',   // M1
+        'My Profile'     => 'citizen/profile.php',          // M1
     ],
     ROLE_ADMIN => [
         'Dashboard'      => 'admin/dashboard.php',          // M3
