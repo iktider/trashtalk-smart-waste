@@ -5,11 +5,10 @@
  * WHO     : Anyone (logged in or not)
  * PURPOSE : Introduces TrashTalk, shows live numbers, how it works, features, roles,
  *           recycling tips, upcoming clean-up events and an FAQ.
- * TABLES  : users, waste_reports, rewards, areas (trashtalk_main); recycling_tips, cleanup_events (trashtalk_engage)
+ * TABLES  : users, waste_reports, areas (trashtalk_main); points_ledger, recycling_tips, cleanup_events (trashtalk_engage)
  * USES    : includes/auth.php, config/database.php
  * LANGUAGES: HTML, CSS (assets/css/landing.css), JavaScript (assets/js/landing.js), PHP, SQL only.
- * TODO (Member 1): replace the sample wording with your own, check it on a phone-size window,
- *                  and keep every database value wrapped in e().
+ * STATUS  : REVIEWED (Member 1). Keep every database value wrapped in e().
  */
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/config/database.php';
@@ -23,7 +22,8 @@ try {
     $stats['citizens']  = (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
     $stats['reports']   = (int)$pdo->query('SELECT COUNT(*) FROM waste_reports')->fetchColumn();
     $stats['completed'] = (int)$pdo->query("SELECT COUNT(*) FROM waste_reports WHERE status = 'Completed'")->fetchColumn();
-    $stats['points']    = (int)$pdo->query('SELECT COALESCE(SUM(reward_points), 0) FROM rewards')->fetchColumn();
+    // points ever earned (spending points later does not make this number go down)
+    $stats['points']    = (int)$pdo->query('SELECT COALESCE(SUM(points), 0) FROM trashtalk_engage.points_ledger WHERE points > 0')->fetchColumn();
 
     $tips = $pdo->query('SELECT category, title, content FROM trashtalk_engage.recycling_tips ORDER BY tip_id DESC LIMIT 3')->fetchAll();
 
@@ -120,7 +120,7 @@ $ctaText  = $loggedIn ? 'Go to my dashboard' : 'Create a free account';
     <p class="lp-sub">Three simple steps from a pile of waste to a clean street.</p>
     <div class="lp-steps">
       <div class="lp-step lp-reveal"><span class="lp-step-no">1</span><h3>Report</h3><p>Choose the area and the waste type (plastic, degradable, recyclable and more), add the location and a photo, and send it.</p></div>
-      <div class="lp-step lp-reveal"><span class="lp-step-no">2</span><h3>Track</h3><p>A collector who handles that waste type in your area is sent automatically. Follow every status change on a timeline.</p></div>
+      <div class="lp-step lp-reveal"><span class="lp-step-no">2</span><h3>Track</h3><p>The system looks for an available collector who handles that waste type in your area, and you follow every status change on a timeline.</p></div>
       <div class="lp-step lp-reveal"><span class="lp-step-no">3</span><h3>Earn</h3><p>When the cleanup is verified you earn eco points. Spend them on rewards, collect badges and climb the leaderboard.</p></div>
     </div>
   </div>
@@ -238,8 +238,7 @@ $ctaText  = $loggedIn ? 'Go to my dashboard' : 'Create a free account';
     <span>&copy; <?= date('Y') ?> TrashTalk &middot; CSE311 Database System project</span>
     <span>
       <a href="<?= e(url('login.php')) ?>">Login</a> &middot;
-      <a href="<?= e(url('register.php')) ?>">Register</a> &middot;
-      <a href="<?= e(url('admin_register.php')) ?>">Admin registration</a>
+      <a href="<?= e(url('register.php')) ?>">Register</a>
     </span>
   </div>
 </footer>
