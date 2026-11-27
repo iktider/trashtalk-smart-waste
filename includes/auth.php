@@ -12,6 +12,7 @@
  *     $_SESSION['name']  -> display name
  */
 require_once __DIR__ . '/functions.php';
+require_once __DIR__ . '/../config/database.php';
 
 if (session_status() === PHP_SESSION_NONE) {
     session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax']);
@@ -40,6 +41,28 @@ function dashboard_path(string $role): string
     };
 }
 
+/** Is this citizen / collector still allowed in? (admins have no status). */
+function account_is_active(string $role, int $id): bool
+{
+    if ($role === ROLE_ADMIN) return true;
+    $sql = $role === ROLE_COLLECTOR
+        ? "SELECT status FROM collectors WHERE collector_id = ?"
+        : "SELECT status FROM users WHERE user_id = ?";
+    $st = db_main()->prepare($sql);
+    $st->execute([$id]);
+    return $st->fetchColumn() === 'active';
+}
+
+/** Ends the session, then shows a message on the login page. */
+function logout_with_message(string $type, string $message): void
+{
+    logout_session();
+    session_id(bin2hex(random_bytes(16)));      // fresh session only to carry the message
+    session_start();
+    flash_set($type, $message);
+    redirect('login.php');
+}
+
 /** Stops the page unless the right kind of person is logged in. */
 function require_login(?string $role = null): void
 {
@@ -50,6 +73,10 @@ function require_login(?string $role = null): void
     if ($role !== null && current_role() !== $role) {
         http_response_code(403);
         exit('Access denied: this page is not for your account type.');
+    }
+    // An account that the admin deactivated is logged out on its very next page.
+    if (!account_is_active(current_role(), current_id())) {
+        logout_with_message('error', 'Your account is deactivated. Please contact the administrator.');
     }
 }
 
