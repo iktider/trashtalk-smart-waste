@@ -60,8 +60,9 @@ $bad = [];
 foreach ($files as $rel) {
     $ext = strtolower(pathinfo($rel, PATHINFO_EXTENSION));
     $top = explode('/', $rel)[0];
-    if (strpos($rel, 'uploads/') === 0 && basename($rel) !== '.gitkeep') {            // uploaded files: only check they are not code
-        if (in_array($ext, ['php', 'phtml', 'phar', 'js', 'html', 'htm'], true)) add('FAIL', "uploads/ holds an executable file: $rel");
+    if (strpos($rel, 'uploads/') === 0) {                                              // uploads/ may hold only images (and the .gitkeep placeholders)
+        if (in_array($ext, ['php', 'phtml', 'phar', 'js', 'html', 'htm'], true))                 add('FAIL', "uploads/ holds an executable file: $rel");
+        elseif (basename($rel) !== '.gitkeep' && !in_array($ext, ['png', 'jpg', 'jpeg', 'webp', 'gif'], true)) add('FAIL', "uploads/ may hold only images and .gitkeep, found: $rel");
         continue;
     }
     if (in_array($top, ['node_modules', 'vendor'], true) || $ext === '' && basename($rel)[0] !== '.' || !in_array($ext, $allowedExt, true)) $bad[] = $rel;
