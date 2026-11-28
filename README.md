@@ -51,5 +51,28 @@ Every file starts with a comment block: OWNER, PURPOSE, TABLES, USES and a numbe
 * Change a report status ONLY with `change_report_status()`. Give points ONLY with `add_points()`. Send messages ONLY with `notify()`.
 * Your own CSS goes in your own file (`reports.css`, `dispatch.css`, `engage.css`), loaded with `$extraCss`.
 
-## 5. Git (recommended)
+## 5. Check your work before you push (every member)
+Run the security scan from the project folder. It checks the team rules automatically (CSRF fields, `e()`, prepared statements,
+`require_login()`, status / points / rewards rules, no libraries) and the health of the two databases:
+```
+C:\xampp\php\php.exe tools\security_check.php
+```
+Fix every **FAIL** before you open a Pull Request. A **WARN** is worth a look (it can be a false alarm).
+
+## 6. Before the final demo (Member 1 coordinates)
+1. Delete `dev_login.php`.
+2. Change `ADMIN_SECRET_KEY` in `config/config.php`.
+3. Change the demo passwords (admin, demo citizen, demo collector):
+```
+C:\xampp\php\php.exe tools\set_password.php admin admin "NewAdminPass1"
+C:\xampp\php\php.exe tools\set_password.php user demo@trashtalk.test "NewCitizenPass1"
+C:\xampp\php\php.exe tools\set_password.php collector 01700000000 "NewCollectorPass1"
+```
+4. Run the strict check; it must end with `0 FAIL`:
+```
+C:\xampp\php\php.exe tools\security_check.php --demo
+```
+5. Re-run the integration checklist from the roadmap.
+
+## 7. Git (recommended)
 `main` is always working. Each member works on a branch (`member1-core`, `member2-reports`, `member3-dispatch`, `member4-rewards`), pushes often, and merges into `main` only after the integration checklist in the roadmap passes.
