@@ -22,8 +22,9 @@ $extraCss  = $extraCss  ?? [];
   <?php endforeach; ?>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to the content</a>
 <?php require __DIR__ . '/navbar.php'; ?>
-<main class="container">
+<main class="container" id="main">
 <?php foreach (flash_get() as $f): ?>
   <div class="alert alert-<?= e($f['type']) ?>"><?= e($f['message']) ?></div>
 <?php endforeach; ?>

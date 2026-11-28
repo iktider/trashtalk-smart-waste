@@ -14,7 +14,15 @@
 require_once __DIR__ . '/functions.php';
 require_once __DIR__ . '/../config/database.php';
 
+// Basic protection headers on every page (clickjacking, content sniffing, referrer leaks)
+if (PHP_SAPI !== 'cli' && !headers_sent()) {
+    header('X-Frame-Options: SAMEORIGIN');
+    header('X-Content-Type-Options: nosniff');
+    header('Referrer-Policy: strict-origin-when-cross-origin');
+}
+
 if (session_status() === PHP_SESSION_NONE) {
+    ini_set('session.use_strict_mode', '1');          // the server never accepts a session id it did not create
     session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax']);
     session_start();
 }
