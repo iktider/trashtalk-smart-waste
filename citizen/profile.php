@@ -101,7 +101,7 @@ require_once __DIR__ . '/../includes/header.php';
 
 <div class="kv">
   <div><small>Member since</small><strong style="font-size:1rem"><?= e(fmt_date($user['created_at'], 'd M Y')) ?></strong></div>
-  <div><small>Reports submitted</small><strong><?= $reportCount ?></strong></div>
+  <div><small>Reports submitted</small><strong><?= (int)$reportCount ?></strong></div>
   <div><small>Eco points</small><strong><?= (int)get_balance($uid) ?></strong></div>
 </div>
 
