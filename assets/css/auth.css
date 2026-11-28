@@ -15,3 +15,10 @@
 .auth-links { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; font-size: .9rem; text-align: center; color: var(--muted); }
 .field-error { color: var(--danger); font-size: .82rem; margin-top: 4px; }
 input.invalid { border-color: var(--danger); background: #fff6f7; }
+
+/* POLISH (Member 1) */
+.auth-card { box-shadow: 0 10px 30px rgba(38, 70, 83, .12); }
+.auth-card input:focus { border-color: var(--green); outline: 3px solid rgba(42, 157, 143, .25); outline-offset: 0; }
+.auth-links a { color: var(--green-dark); }
+.auth-tabs .auth-tab:focus-visible { outline-offset: 0; }
+@media (max-width: 480px) { .auth-wrap { padding-top: 0; } .auth-card { padding: 16px; } }

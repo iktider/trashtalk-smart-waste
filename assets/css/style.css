@@ -83,3 +83,83 @@ th { background: #eef2f6; font-size: .85rem; text-transform: uppercase; letter-s
 .kv div { background: #f6f8fa; border-radius: 8px; padding: 10px 12px; } .kv small { display: block; color: var(--muted); }
 .kv strong { font-size: 1.25rem; color: var(--navy); }
 .tip-text { white-space: normal; }
+
+
+/* ===== POLISH PASS (Member 1) =====
+   Shared pieces every member can use. Do not copy them into your own css file. */
+
+/* ---- accessibility ---- */
+:focus-visible { outline: 3px solid #f4b942; outline-offset: 2px; }
+.skip-link { position: absolute; left: -999px; top: 8px; background: #fff; color: var(--navy); padding: 8px 14px; border-radius: 8px; z-index: 100; }
+.skip-link:focus { left: 8px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
+
+/* ---- navigation: dropdown groups, active link, mobile menu ---- */
+.menu a.active, .dd.active > .dd-btn { font-weight: 700; text-decoration: underline; text-underline-offset: 6px; }
+.dd { position: relative; }
+.dd-btn { background: transparent; border: 0; color: #fff; font: inherit; font-size: .92rem; cursor: pointer; padding: 0; }
+.dd-menu { display: none; position: absolute; top: 100%; left: -10px; min-width: 190px; background: #fff; border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 8px; z-index: 40; }
+.dd-menu a { display: block; color: var(--navy); padding: 7px 12px; border-radius: 6px; }
+.dd-menu a:hover { background: #eef6f5; text-decoration: none; }
+.dd-menu a.active { background: #e3f4f1; text-decoration: none; }
+.dd:hover > .dd-menu, .dd:focus-within > .dd-menu, .dd.open > .dd-menu { display: block; }
+.nav-toggle { display: none; background: transparent; color: #fff; border: 0; font-size: 1.7rem; cursor: pointer; }
+@media (max-width: 900px) {
+  .nav-toggle { display: block; }
+  .menu { display: none; width: 100%; flex-direction: column; align-items: flex-start; gap: 10px; padding: 8px 0 12px; }
+  .menu.open { display: flex; }
+  .dd { width: 100%; }
+  .dd-menu { position: static; display: none; box-shadow: none; background: rgba(255,255,255,.12); margin-top: 6px; }
+  .dd-menu a { color: #fff; }
+  .dd-menu a:hover, .dd-menu a.active { background: rgba(255,255,255,.2); }
+  .dd:hover > .dd-menu { display: none; }
+  .dd.open > .dd-menu { display: block; }
+}
+
+/* ---- buttons ---- */
+.btn-block { display: block; width: 100%; text-align: center; }
+.btn-outline { background: transparent; color: var(--green-dark); border: 2px solid var(--green); }
+.btn-outline:hover { background: var(--green); color: #fff; }
+.btn:disabled, .btn[disabled] { opacity: .6; cursor: not-allowed; }
+
+/* ---- password show / hide (added by main.js) ---- */
+.pw-wrap { position: relative; }
+.pw-wrap input { padding-right: 64px; }
+.pw-toggle { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); background: transparent; border: 0; color: var(--green-dark);
+  font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; padding: 4px 6px; }
+.char-counter { text-align: right; font-size: .78rem; color: var(--muted); }
+
+/* ---- tables ---- */
+tbody tr:hover { background: #f7fbfa; }
+.text-right { text-align: right; } .text-center { text-align: center; }
+
+/* ---- more status badges (users, rewards, redemptions) ---- */
+.badge-active, .badge-approved { background: #e3f6ea; color: #1b6b3a; }
+.badge-inactive { background: #fde8ea; color: #9b1c2b; }
+
+/* ---- empty state ---- */
+.empty-state { text-align: center; padding: 36px 16px; color: var(--muted); }
+.empty-state strong { display: block; color: var(--navy); font-size: 1.1rem; margin-bottom: 6px; }
+
+/* ---- timeline (report status history - Member 2) ---- */
+.timeline { list-style: none; margin: 0; padding: 0 0 0 22px; border-left: 3px solid #cfe6e2; }
+.timeline li { position: relative; padding: 0 0 18px 16px; }
+.timeline li::before { content: ""; position: absolute; left: -29px; top: 4px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--green); border: 3px solid #fff; box-shadow: 0 0 0 2px var(--green); }
+.timeline li:last-child { padding-bottom: 0; }
+.timeline time, .timeline .when { display: block; color: var(--muted); font-size: .8rem; }
+
+/* ---- star rating display (feedback - Member 2): <span class="stars" aria-label="4 of 5">&#9733;&#9733;&#9733;&#9733;&#9734;</span> ---- */
+.stars { color: #f4b942; letter-spacing: 2px; font-size: 1.1rem; }
+
+/* ---- small helpers ---- */
+.photo-thumb { max-width: 220px; max-height: 160px; border-radius: 8px; object-fit: cover; border: 1px solid #e5e7eb; display: block; }
+.photo-full { max-width: 100%; border-radius: 10px; }
+.toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+.mt-1 { margin-top: 8px; } .mt-2 { margin-top: 16px; } .mb-1 { margin-bottom: 8px; } .mb-2 { margin-bottom: 16px; }
+.hidden { display: none !important; }
+
+/* ---- print: only the content ---- */
+@media print { .site-header, .site-footer, .btn, .filter-bar, .row-actions, .pagination, .skip-link { display: none !important; }
+  body { background: #fff; } .card { box-shadow: none; border: 1px solid #ccc; } }
