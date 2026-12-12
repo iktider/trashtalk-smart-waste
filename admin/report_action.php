@@ -1,27 +1,7 @@
 <?php
-/**
- * FILE    : admin/report_action.php
- * OWNER   : Member 2
- * WHO     : Administrator (logged in)
- * KIND    : action
- * PURPOSE : Handles admin actions on a report.
- * TABLES  : waste_reports, report_status_log
- * USES    : report_helper.php, rewards_helper.php, notification_helper.php
- * TODO    :
- *   1. status change: change_report_status(...) + notify the citizen
- *   2. verify: only if status = Completed and points_awarded = 0 -> add_points($userId, POINTS_PER_REPORT, 'report', $reportId); then UPDATE points_awarded; notify the citizen
- *   3. reject: change_report_status(..., 'Rejected', ...) with a reason
- *   4. delete: delete the photo file from uploads/reports/ and the report row
- */
-require_once __DIR__ . '/../includes/auth.php';
-require_login(ROLE_ADMIN);
-require_once __DIR__ . '/../includes/report_helper.php';
-require_once __DIR__ . '/../includes/rewards_helper.php';
-require_once __DIR__ . '/../includes/notification_helper.php';
-
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); exit('POST only'); }
-csrf_verify();
-
-// TODO (Member 2): do the work (see the TODO list at the top), then:
-flash_set('info', 'Report Actions: not implemented yet.');
-redirect(dashboard_path(current_role() ?? ROLE_USER));
+require_once __DIR__.'/../includes/auth.php';require_login(ROLE_ADMIN);require_once __DIR__.'/../includes/report_helper.php';require_once __DIR__.'/../includes/rewards_helper.php';require_once __DIR__.'/../includes/notification_helper.php';if($_SERVER['REQUEST_METHOD']!=='POST'){http_response_code(405);exit('POST only');}csrf_verify();$id=(int)post('report_id');$action=post('action');$db=db_main();$s=$db->prepare('SELECT * FROM waste_reports WHERE report_id=?');$s->execute([$id]);$r=$s->fetch();if(!$r){flash_set('error','Report not found.');redirect('admin/reports.php');}
+try{if($action==='status'){$new=post('new_status');if(!in_array($new,REPORT_STATUSES,true)||$new==='Rejected'||$new===$r['status'])throw new RuntimeException('Choose a different valid status. Use Reject for rejection.');change_report_status($id,$new,'admin',current_id(),post('remark'));notify((int)$r['user_id'],'user',"Report #$id status changed to $new.");flash_set('success','Status updated.');}
+elseif($action==='reject'){$reason=post('remark');if($reason===''||$r['status']==='Rejected')throw new RuntimeException('A reason is required and the report must not already be rejected.');change_report_status($id,'Rejected','admin',current_id(),$reason);notify((int)$r['user_id'],'user',"Report #$id was rejected: $reason");flash_set('success','Report rejected.');}
+elseif($action==='verify'){if($r['status']!=='Completed'||(int)$r['points_awarded']!==0)throw new RuntimeException('Only unverified completed reports can receive points.');$claim=$db->prepare('UPDATE waste_reports SET points_awarded=? WHERE report_id=? AND status=\'Completed\' AND points_awarded=0');$claim->execute([POINTS_PER_REPORT,$id]);if($claim->rowCount()!==1)throw new RuntimeException('Already verified by another request.');try{add_points((int)$r['user_id'],POINTS_PER_REPORT,'report',$id);}catch(Throwable $e){$db->prepare('UPDATE waste_reports SET points_awarded=0 WHERE report_id=? AND points_awarded=?')->execute([$id,POINTS_PER_REPORT]);throw $e;}notify((int)$r['user_id'],'user',"Report #$id verified; ".POINTS_PER_REPORT.' points awarded.');flash_set('success',POINTS_PER_REPORT.' points awarded.');}
+elseif($action==='delete'){$db->beginTransaction();$s=$db->prepare('SELECT photo FROM waste_reports WHERE report_id=? FOR UPDATE');$s->execute([$id]);$locked=$s->fetch();if(!$locked)throw new RuntimeException('Report no longer exists.');$db->prepare('DELETE FROM waste_reports WHERE report_id=?')->execute([$id]);$db->commit();if($locked['photo']&&is_file(UPLOAD_REPORTS_DIR.$locked['photo']))@unlink(UPLOAD_REPORTS_DIR.$locked['photo']);flash_set('success','Report deleted with its related timeline and feedback.');redirect('admin/reports.php');}else throw new RuntimeException('Unknown action.');}
+catch(Throwable $e){if($db->inTransaction())$db->rollBack();error_log('Report action: '.$e->getMessage());flash_set('error',$e instanceof RuntimeException?$e->getMessage():'Action failed.');}redirect('admin/report_view.php?id='.$id);

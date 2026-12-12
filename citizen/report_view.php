@@ -1,27 +1,4 @@
 <?php
-/**
- * FILE    : citizen/report_view.php
- * OWNER   : Member 2
- * WHO     : Citizen (logged in)
- * KIND    : page
- * PURPOSE : One report with its timeline and feedback form.
- * TABLES  : waste_reports, report_status_log, collectors, report_feedback
- * USES    : report_helper.php
- * TODO    :
- *   1. Make sure the report belongs to current_id(), otherwise show 403
- *   2. Show photo, area, type, location, status, assigned collector (name + phone)
- *   3. Timeline from get_report_timeline($id)
- *   4. If status = Completed and no feedback yet: rating (1-5) + comment form posting to feedback_save.php
- */
-require_once __DIR__ . '/../includes/auth.php';
-require_login(ROLE_USER);
-require_once __DIR__ . '/../includes/report_helper.php';
-
-$pageTitle = 'Report Details';
-require_once __DIR__ . '/../includes/header.php';
-?>
-<h1>Report Details</h1>
-<div class="card todo">
-  <strong>TODO (Member 2):</strong> build this page. See the TODO list at the top of <code>citizen/report_view.php</code>.
-</div>
-<?php require_once __DIR__ . '/../includes/footer.php'; ?>
+require_once __DIR__.'/../includes/auth.php';require_login(ROLE_USER);require_once __DIR__.'/../includes/report_helper.php';$id=(int)get('id');$db=db_main();$s=$db->prepare('SELECT r.*,a.area_name,t.type_name,c.name collector_name,c.phone collector_phone FROM waste_reports r JOIN areas a ON a.area_id=r.area_id JOIN waste_types t ON t.type_id=r.type_id LEFT JOIN collectors c ON c.collector_id=r.collector_id WHERE r.report_id=? AND r.user_id=?');$s->execute([$id,current_id()]);$r=$s->fetch();if(!$r){http_response_code(404);exit('Report not found.');}$timeline=get_report_timeline($id);$s=$db->prepare('SELECT rating,comment,created_at FROM report_feedback WHERE report_id=? AND user_id=?');$s->execute([$id,current_id()]);$fb=$s->fetch();$pageTitle='Report #'.$id;$extraCss=['reports.css'];require_once __DIR__.'/../includes/header.php';?>
+<section class="report-page"><div class="page-heading"><div><p class="eyebrow">REPORT DETAILS</p><h1>Report #<?=$id?></h1><p class="muted">Submitted <?=e(fmt_date($r['created_at']))?></p></div><?=status_badge($r['status'])?></div><div class="detail-grid"><article class="card detail-card"><h2>Report information</h2><?php if($r['photo']):?><img class="report-photo" src="<?=e(url('uploads/reports/'.$r['photo']))?>" alt="Reported waste"><?php endif;?><dl class="detail-list"><dt>Area</dt><dd><?=e($r['area_name'])?></dd><dt>Waste</dt><dd><?=e($r['type_name'])?></dd><dt>Location</dt><dd><?=e($r['location'])?></dd><dt>Mobile</dt><dd><?=e($r['mobile'])?></dd><dt>Collector</dt><dd><?=$r['collector_name']?e($r['collector_name'].' · '.$r['collector_phone']):'Not assigned yet'?></dd><dt>Points</dt><dd><?= (int)$r['points_awarded']?></dd></dl></article><article class="card detail-card"><h2>Status timeline</h2><ol class="timeline"><?php foreach($timeline as $x):?><li><span class="timeline-dot"></span><div><strong><?=e($x['new_status'])?></strong><time><?=e(fmt_date($x['changed_at']))?></time><p><?=e($x['remark']??'')?></p></div></li><?php endforeach;?></ol></article></div>
+<?php if($r['status']==='Completed'&&!$fb):?><form class="card feedback-form" method="post" action="<?=e(url('citizen/feedback_save.php'))?>"><?=csrf_field()?><input type="hidden" name="report_id" value="<?=$id?>"><h2>Rate this collection</h2><label>Rating<select name="rating" required><option value="">Choose rating</option><?php for($i=5;$i>=1;$i--):?><option value="<?=$i?>"><?=$i?> / 5</option><?php endfor;?></select></label><label>Comment (optional)<textarea name="comment" rows="3" maxlength="2000"></textarea></label><button class="btn">Submit feedback</button></form><?php elseif($fb):?><div class="card"><h2>Your feedback</h2><p class="rating-stars"><?=str_repeat('★',(int)$fb['rating'])?> (<?=$fb['rating']?>/5)</p><?=nl2br(e($fb['comment']??''))?></div><?php endif;?><a class="btn btn-secondary" href="<?=e(url('citizen/report_list.php'))?>">Back to reports</a></section><?php require_once __DIR__.'/../includes/footer.php';?>

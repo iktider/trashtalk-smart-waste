@@ -1,24 +1,3 @@
 <?php
-/**
- * FILE    : admin/feedback.php
- * OWNER   : Member 2
- * WHO     : Administrator (logged in)
- * KIND    : page
- * PURPOSE : Admin reviews ratings and comments.
- * TABLES  : report_feedback, waste_reports, users
- * USES    : functions.php paginate()
- * TODO    :
- *   1. Table: report id, citizen, rating (stars), comment, date
- *   2. Filter by rating; show the average rating at the top
- */
-require_once __DIR__ . '/../includes/auth.php';
-require_login(ROLE_ADMIN);
-
-$pageTitle = 'Citizen Feedback';
-require_once __DIR__ . '/../includes/header.php';
-?>
-<h1>Citizen Feedback</h1>
-<div class="card todo">
-  <strong>TODO (Member 2):</strong> build this page. See the TODO list at the top of <code>admin/feedback.php</code>.
-</div>
-<?php require_once __DIR__ . '/../includes/footer.php'; ?>
+require_once __DIR__.'/../includes/auth.php';require_login(ROLE_ADMIN);$db=db_main();$rating=(int)get('rating');$w='1=1';$p=[];if($rating>=1&&$rating<=5){$w='f.rating=?';$p[]=$rating;}$summary=$db->query('SELECT COUNT(*) total,AVG(rating) avg_rating FROM report_feedback')->fetch();$s=$db->prepare("SELECT COUNT(*) FROM report_feedback f WHERE $w");$s->execute($p);$pg=paginate((int)$s->fetchColumn());$s=$db->prepare("SELECT f.*,u.name citizen FROM report_feedback f JOIN users u ON u.user_id=f.user_id WHERE $w ORDER BY f.created_at DESC LIMIT {$pg['limit']} OFFSET {$pg['offset']}");$s->execute($p);$rows=$s->fetchAll();$pageTitle='Citizen Feedback';$extraCss=['reports.css'];require_once __DIR__.'/../includes/header.php';?>
+<section class="report-page"><div class="page-heading"><div><p class="eyebrow">SERVICE QUALITY</p><h1>Citizen Feedback</h1></div></div><div class="stats-grid feedback-stats"><div class="stat-card"><span>Total reviews</span><strong><?=$summary['total']?></strong></div><div class="stat-card"><span>Average rating</span><strong><?=$summary['avg_rating']!==null?number_format((float)$summary['avg_rating'],1).'/5':'—'?></strong></div></div><form class="card filter-form" method="get"><label>Rating<select name="rating"><option value="">All ratings</option><?php for($i=5;$i>=1;$i--):?><option value="<?=$i?>" <?=$rating===$i?'selected':''?>><?=$i?> stars</option><?php endfor;?></select></label><button class="btn">Filter</button><a class="btn btn-secondary" href="<?=e(url('admin/feedback.php'))?>">Reset</a></form><div class="card table-card"><div class="table-scroll"><table><thead><tr><th>Report</th><th>Citizen</th><th>Rating</th><th>Comment</th><th>Date</th><th></th></tr></thead><tbody><?php foreach($rows as $x):?><tr><td>#<?=$x['report_id']?></td><td><?=e($x['citizen'])?></td><td><span class="rating-stars"><?=str_repeat('★',(int)$x['rating']).str_repeat('☆',5-(int)$x['rating'])?></span> <?=$x['rating']?>/5</td><td><?=e($x['comment']??'—')?></td><td><?=e(fmt_date($x['created_at']))?></td><td><a class="table-link" href="<?=e(url('admin/report_view.php?id='.$x['report_id']))?>">View</a></td></tr><?php endforeach;?><?php if(!$rows):?><tr><td colspan="6" class="empty-state">No feedback found.</td></tr><?php endif;?></tbody></table></div><?=pagination_links($pg)?></div></section><?php require_once __DIR__.'/../includes/footer.php';?>
