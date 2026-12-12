@@ -1,2 +1,1 @@
-// assets/js/report_form.js | OWNER: Member 2
-// Photo preview before upload + validation for the report form.
+document.addEventListener('DOMContentLoaded',()=>{const input=document.getElementById('report-photo'),preview=document.getElementById('photo-preview');if(!input||!preview)return;let objectUrl=null;input.addEventListener('change',()=>{if(objectUrl)URL.revokeObjectURL(objectUrl);const file=input.files&&input.files[0];if(!file){preview.hidden=true;preview.removeAttribute('src');return;}if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>2*1024*1024){input.value='';preview.hidden=true;alert('Choose JPG, PNG or WEBP under 2 MB.');return;}objectUrl=URL.createObjectURL(file);preview.src=objectUrl;preview.hidden=false;});});

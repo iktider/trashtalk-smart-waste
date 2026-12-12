@@ -1,26 +1,6 @@
 <?php
-/**
- * FILE    : admin/report_view.php
- * OWNER   : Member 2
- * WHO     : Administrator (logged in)
- * KIND    : page
- * PURPOSE : Full detail of a report plus admin actions.
- * TABLES  : waste_reports, users, report_status_log, collector_dispatch
- * USES    : report_helper.php
- * TODO    :
- *   1. Show citizen info, photo, location, mobile, timeline, current collector
- *   2. Buttons (post to report_action.php): change status, Verify and Award Points (only when Completed), Reject, Delete
- *   3. Link: Assign / Reassign collector (admin/assign_collector.php?id=...) - built by Member 3
- */
-require_once __DIR__ . '/../includes/auth.php';
-require_login(ROLE_ADMIN);
-require_once __DIR__ . '/../includes/report_helper.php';
-
-$pageTitle = 'Report Details (Admin)';
-require_once __DIR__ . '/../includes/header.php';
-?>
-<h1>Report Details (Admin)</h1>
-<div class="card todo">
-  <strong>TODO (Member 2):</strong> build this page. See the TODO list at the top of <code>admin/report_view.php</code>.
-</div>
-<?php require_once __DIR__ . '/../includes/footer.php'; ?>
+require_once __DIR__.'/../includes/auth.php';require_login(ROLE_ADMIN);require_once __DIR__.'/../includes/report_helper.php';$id=(int)get('id');$db=db_main();$s=$db->prepare('SELECT r.*,u.name citizen,u.email,a.area_name,t.type_name,c.name collector_name,c.phone collector_phone FROM waste_reports r JOIN users u ON u.user_id=r.user_id JOIN areas a ON a.area_id=r.area_id JOIN waste_types t ON t.type_id=r.type_id LEFT JOIN collectors c ON c.collector_id=r.collector_id WHERE r.report_id=?');$s->execute([$id]);$r=$s->fetch();if(!$r){http_response_code(404);exit('Report not found.');}$timeline=get_report_timeline($id);$pageTitle='Report #'.$id;$extraCss=['reports.css'];require_once __DIR__.'/../includes/header.php';?>
+<section class="report-page"><div class="page-heading"><div><p class="eyebrow">ADMINISTRATION</p><h1>Report #<?=$id?></h1><p class="muted"><?=e($r['citizen'])?> · <?=e($r['email'])?></p></div><?=status_badge($r['status'])?></div><div class="detail-grid"><article class="card detail-card"><h2>Report information</h2><?php if($r['photo']):?><img class="report-photo" src="<?=e(url('uploads/reports/'.$r['photo']))?>" alt="Reported waste"><?php endif;?><dl class="detail-list"><dt>Citizen</dt><dd><?=e($r['citizen'])?></dd><dt>Mobile</dt><dd><?=e($r['mobile'])?></dd><dt>Area</dt><dd><?=e($r['area_name'])?></dd><dt>Waste</dt><dd><?=e($r['type_name'])?></dd><dt>Location</dt><dd><?=e($r['location'])?></dd><dt>Collector</dt><dd><?=$r['collector_name']?e($r['collector_name'].' · '.$r['collector_phone']):'Unassigned'?></dd><dt>Points</dt><dd><?=$r['points_awarded']?></dd></dl></article><article class="card detail-card"><h2>Status timeline</h2><ol class="timeline"><?php foreach($timeline as $x):?><li><span class="timeline-dot"></span><div><strong><?=e($x['new_status'])?></strong><time><?=e(fmt_date($x['changed_at']))?></time><p><?=e($x['remark']??'')?></p></div></li><?php endforeach;?></ol></article></div><div class="card admin-actions"><h2>Manage report</h2>
+<?php if($r['status']!=='Rejected'):?><form class="action-row" method="post" action="<?=e(url('admin/report_action.php'))?>"><?=csrf_field()?><input type="hidden" name="report_id" value="<?=$id?>"><input type="hidden" name="action" value="status"><label>New status<select name="new_status"><?php foreach(REPORT_STATUSES as $x):?><option value="<?=e($x)?>" <?=$r['status']===$x?'selected':''?>><?=e($x)?></option><?php endforeach;?></select></label><label>Remark<input name="remark" maxlength="220"></label><button class="btn">Update status</button></form><?php endif;?>
+<?php if($r['status']==='Completed'&&(int)$r['points_awarded']===0):?><form class="action-row" method="post" action="<?=e(url('admin/report_action.php'))?>"><?=csrf_field()?><input type="hidden" name="report_id" value="<?=$id?>"><input type="hidden" name="action" value="verify"><p>Verify completion and award <?=POINTS_PER_REPORT?> points once.</p><button class="btn btn-success">Verify &amp; Award Points</button></form><?php elseif((int)$r['points_awarded']>0):?><p class="success-note">Verified; <?=$r['points_awarded']?> points already awarded.</p><?php endif;?>
+<?php if($r['status']!=='Rejected'):?><form class="action-row" method="post" action="<?=e(url('admin/report_action.php'))?>"><?=csrf_field()?><input type="hidden" name="report_id" value="<?=$id?>"><input type="hidden" name="action" value="reject"><label>Rejection reason<input name="remark" maxlength="220" required></label><button class="btn btn-danger">Reject</button></form><?php endif;?><div class="action-row"><?php if(!in_array($r['status'],['Completed','Rejected'],true)):?><a class="btn btn-secondary" href="<?=e(url('admin/assign_collector.php?id='.$id))?>">Assign / Reassign collector</a><?php endif;?><form method="post" action="<?=e(url('admin/report_action.php'))?>" onsubmit="return confirm('Permanently delete this report?')"><?=csrf_field()?><input type="hidden" name="report_id" value="<?=$id?>"><input type="hidden" name="action" value="delete"><button class="btn btn-danger btn-outline">Delete report</button></form></div></div><a class="btn btn-secondary" href="<?=e(url('admin/reports.php'))?>">Back to reports</a></section><?php require_once __DIR__.'/../includes/footer.php';?>

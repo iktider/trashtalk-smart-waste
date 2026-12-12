@@ -1,25 +1,3 @@
 <?php
-/**
- * FILE    : admin/reports.php
- * OWNER   : Member 2
- * WHO     : Administrator (logged in)
- * KIND    : page
- * PURPOSE : Admin list of every report with filters.
- * TABLES  : waste_reports, users, areas, waste_types, collectors
- * USES    : functions.php paginate()
- * TODO    :
- *   1. Filters: status, waste type, area, date range, keyword (location, citizen name)
- *   2. Pagination
- *   3. Columns: id, citizen, area, type, status, collector, date, link to report_view.php
- */
-require_once __DIR__ . '/../includes/auth.php';
-require_login(ROLE_ADMIN);
-
-$pageTitle = 'All Reports';
-require_once __DIR__ . '/../includes/header.php';
-?>
-<h1>All Reports</h1>
-<div class="card todo">
-  <strong>TODO (Member 2):</strong> build this page. See the TODO list at the top of <code>admin/reports.php</code>.
-</div>
-<?php require_once __DIR__ . '/../includes/footer.php'; ?>
+require_once __DIR__.'/../includes/auth.php';require_login(ROLE_ADMIN);$db=db_main();$status=get('status');$type=(int)get('type_id');$area=(int)get('area_id');$from=get('from');$to=get('to');$q=get('q');$w=['1=1'];$p=[];if(in_array($status,REPORT_STATUSES,true)){$w[]='r.status=?';$p[]=$status;}if($type){$w[]='r.type_id=?';$p[]=$type;}if($area){$w[]='r.area_id=?';$p[]=$area;}if(preg_match('/^\d{4}-\d{2}-\d{2}$/',$from)){$w[]='DATE(r.created_at)>=?';$p[]=$from;}if(preg_match('/^\d{4}-\d{2}-\d{2}$/',$to)){$w[]='DATE(r.created_at)<=?';$p[]=$to;}if($q!==''){$w[]='(r.location LIKE ? OR u.name LIKE ? OR u.email LIKE ? OR CAST(r.report_id AS CHAR)=?)';array_push($p,"%$q%","%$q%","%$q%",$q);}$where=implode(' AND ',$w);$s=$db->prepare("SELECT COUNT(*) FROM waste_reports r JOIN users u ON u.user_id=r.user_id WHERE $where");$s->execute($p);$pg=paginate((int)$s->fetchColumn());$s=$db->prepare("SELECT r.*,u.name citizen,a.area_name,t.type_name,c.name collector_name FROM waste_reports r JOIN users u ON u.user_id=r.user_id JOIN areas a ON a.area_id=r.area_id JOIN waste_types t ON t.type_id=r.type_id LEFT JOIN collectors c ON c.collector_id=r.collector_id WHERE $where ORDER BY r.created_at DESC LIMIT {$pg['limit']} OFFSET {$pg['offset']}");$s->execute($p);$rows=$s->fetchAll();$types=$db->query('SELECT type_id,type_name FROM waste_types ORDER BY type_name')->fetchAll();$areas=$db->query('SELECT area_id,area_name FROM areas ORDER BY area_name')->fetchAll();$pageTitle='All Reports';$extraCss=['reports.css'];require_once __DIR__.'/../includes/header.php';?>
+<section class="report-page"><div class="page-heading"><div><p class="eyebrow">OPERATIONS</p><h1>All Reports</h1></div><span class="result-count"><?=$pg['total']?> reports</span></div><form class="card filter-form" method="get"><label>Status<select name="status"><option value="">All</option><?php foreach(REPORT_STATUSES as $x):?><option <?= $status===$x?'selected':''?>><?=e($x)?></option><?php endforeach;?></select></label><label>Waste type<select name="type_id"><option value="">All</option><?php foreach($types as $x):?><option value="<?=$x['type_id']?>" <?=$type===(int)$x['type_id']?'selected':''?>><?=e($x['type_name'])?></option><?php endforeach;?></select></label><label>Area<select name="area_id"><option value="">All</option><?php foreach($areas as $x):?><option value="<?=$x['area_id']?>" <?=$area===(int)$x['area_id']?'selected':''?>><?=e($x['area_name'])?></option><?php endforeach;?></select></label><label>From<input type="date" name="from" value="<?=e($from)?>"></label><label>To<input type="date" name="to" value="<?=e($to)?>"></label><label>Search<input name="q" value="<?=e($q)?>" placeholder="Citizen, location, email, ID"></label><button class="btn">Filter</button><a class="btn btn-secondary" href="<?=e(url('admin/reports.php'))?>">Reset</a></form><div class="card table-card"><div class="table-scroll"><table><thead><tr><th>ID</th><th>Citizen</th><th>Area</th><th>Type</th><th>Location</th><th>Collector</th><th>Status</th><th>Date</th><th></th></tr></thead><tbody><?php foreach($rows as $x):?><tr><td>#<?=$x['report_id']?></td><td><?=e($x['citizen'])?></td><td><?=e($x['area_name'])?></td><td><?=e($x['type_name'])?></td><td><?=e($x['location'])?></td><td><?=e($x['collector_name']??'Unassigned')?></td><td><?=status_badge($x['status'])?></td><td><?=e(fmt_date($x['created_at']))?></td><td><a class="table-link" href="<?=e(url('admin/report_view.php?id='.$x['report_id']))?>">Manage</a></td></tr><?php endforeach;?><?php if(!$rows):?><tr><td colspan="9" class="empty-state">No matching reports.</td></tr><?php endif;?></tbody></table></div><?=pagination_links($pg)?></div></section><?php require_once __DIR__.'/../includes/footer.php';?>

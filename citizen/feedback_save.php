@@ -1,23 +1,2 @@
 <?php
-/**
- * FILE    : citizen/feedback_save.php
- * OWNER   : Member 2
- * WHO     : Citizen (logged in)
- * KIND    : action
- * PURPOSE : Store the rating of a completed report.
- * TABLES  : report_feedback
- * USES    : functions.php csrf_verify()
- * TODO    :
- *   1. Check the report is Completed, belongs to the citizen, and has no feedback yet
- *   2. INSERT into report_feedback (rating 1-5, comment)
- *   3. Redirect back with a flash message
- */
-require_once __DIR__ . '/../includes/auth.php';
-require_login(ROLE_USER);
-
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); exit('POST only'); }
-csrf_verify();
-
-// TODO (Member 2): do the work (see the TODO list at the top), then:
-flash_set('info', 'Save Feedback: not implemented yet.');
-redirect(dashboard_path(current_role() ?? ROLE_USER));
+require_once __DIR__.'/../includes/auth.php';require_login(ROLE_USER);if($_SERVER['REQUEST_METHOD']!=='POST'){http_response_code(405);exit('POST only');}csrf_verify();$id=(int)post('report_id');$rating=(int)post('rating');$comment=post('comment');if($rating<1||$rating>5||mb_strlen($comment)>2000){flash_set('error','Choose a rating from 1 to 5 and limit comments to 2,000 characters.');redirect('citizen/report_view.php?id='.$id);}$db=db_main();try{$db->beginTransaction();$s=$db->prepare('SELECT user_id,status FROM waste_reports WHERE report_id=? FOR UPDATE');$s->execute([$id]);$r=$s->fetch();if(!$r||(int)$r['user_id']!==current_id()||$r['status']!=='Completed')throw new RuntimeException('Feedback is allowed only on your completed reports.');$s=$db->prepare('SELECT feedback_id FROM report_feedback WHERE report_id=?');$s->execute([$id]);if($s->fetch())throw new RuntimeException('Feedback has already been submitted.');$db->prepare('INSERT INTO report_feedback(report_id,user_id,rating,comment) VALUES(?,?,?,?)')->execute([$id,current_id(),$rating,$comment?:null]);$db->commit();flash_set('success','Feedback saved. Thank you.');}catch(Throwable $e){if($db->inTransaction())$db->rollBack();flash_set('error',$e instanceof RuntimeException?$e->getMessage():'Could not save feedback.');}redirect('citizen/report_view.php?id='.$id);

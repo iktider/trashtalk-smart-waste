@@ -1,25 +1,5 @@
 <?php
-/**
- * FILE    : citizen/report_list.php
- * OWNER   : Member 2
- * WHO     : Citizen (logged in)
- * KIND    : page
- * PURPOSE : All reports of the logged-in citizen.
- * TABLES  : waste_reports, areas, waste_types
- * USES    : functions.php paginate()
- * TODO    :
- *   1. Filters: status, waste type, date range, keyword in location
- *   2. Pagination with paginate() and pagination_links()
- *   3. Each row links to report_view.php?id=...
- */
-require_once __DIR__ . '/../includes/auth.php';
-require_login(ROLE_USER);
-
-$pageTitle = 'My Reports';
-require_once __DIR__ . '/../includes/header.php';
-?>
-<h1>My Reports</h1>
-<div class="card todo">
-  <strong>TODO (Member 2):</strong> build this page. See the TODO list at the top of <code>citizen/report_list.php</code>.
-</div>
-<?php require_once __DIR__ . '/../includes/footer.php'; ?>
+require_once __DIR__.'/../includes/auth.php';require_login(ROLE_USER);$db=db_main();$status=get('status');$type=(int)get('type_id');$from=get('from');$to=get('to');$q=get('q');$w=['r.user_id=?'];$p=[current_id()];
+if(in_array($status,REPORT_STATUSES,true)){$w[]='r.status=?';$p[]=$status;}if($type){$w[]='r.type_id=?';$p[]=$type;}if(preg_match('/^\d{4}-\d{2}-\d{2}$/',$from)){$w[]='DATE(r.created_at)>=?';$p[]=$from;}if(preg_match('/^\d{4}-\d{2}-\d{2}$/',$to)){$w[]='DATE(r.created_at)<=?';$p[]=$to;}if($q!==''){$w[]='r.location LIKE ?';$p[]="%$q%";}$where=implode(' AND ',$w);$s=$db->prepare("SELECT COUNT(*) FROM waste_reports r WHERE $where");$s->execute($p);$pg=paginate((int)$s->fetchColumn());$s=$db->prepare("SELECT r.*,a.area_name,t.type_name FROM waste_reports r JOIN areas a ON a.area_id=r.area_id JOIN waste_types t ON t.type_id=r.type_id WHERE $where ORDER BY r.created_at DESC LIMIT {$pg['limit']} OFFSET {$pg['offset']}");$s->execute($p);$rows=$s->fetchAll();$types=$db->query('SELECT type_id,type_name FROM waste_types ORDER BY type_name')->fetchAll();$pageTitle='My Reports';$extraCss=['reports.css'];require_once __DIR__.'/../includes/header.php';?>
+<section class="report-page"><div class="page-heading"><div><p class="eyebrow">YOUR ACTIVITY</p><h1>My Reports</h1></div><a class="btn" href="<?=e(url('citizen/report_new.php'))?>">+ New report</a></div><form class="card filter-form" method="get"><label>Status<select name="status"><option value="">All</option><?php foreach(REPORT_STATUSES as $x):?><option <?= $status===$x?'selected':''?>><?=e($x)?></option><?php endforeach;?></select></label><label>Type<select name="type_id"><option value="">All</option><?php foreach($types as $x):?><option value="<?=$x['type_id']?>" <?=$type===(int)$x['type_id']?'selected':''?>><?=e($x['type_name'])?></option><?php endforeach;?></select></label><label>From<input type="date" name="from" value="<?=e($from)?>"></label><label>To<input type="date" name="to" value="<?=e($to)?>"></label><label>Location<input name="q" value="<?=e($q)?>"></label><button class="btn">Filter</button><a class="btn btn-secondary" href="<?=e(url('citizen/report_list.php'))?>">Reset</a></form>
+<div class="card table-card"><div class="table-scroll"><table><thead><tr><th>ID</th><th>Location</th><th>Area</th><th>Waste</th><th>Status</th><th>Date</th><th></th></tr></thead><tbody><?php foreach($rows as $x):?><tr><td>#<?=$x['report_id']?></td><td><?=e($x['location'])?></td><td><?=e($x['area_name'])?></td><td><?=e($x['type_name'])?></td><td><?=status_badge($x['status'])?></td><td><?=e(fmt_date($x['created_at']))?></td><td><a class="table-link" href="<?=e(url('citizen/report_view.php?id='.$x['report_id']))?>">View</a></td></tr><?php endforeach;?><?php if(!$rows):?><tr><td colspan="7" class="empty-state">No reports found.</td></tr><?php endif;?></tbody></table></div><?=pagination_links($pg)?></div></section><?php require_once __DIR__.'/../includes/footer.php';?>
