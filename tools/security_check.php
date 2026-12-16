@@ -49,6 +49,8 @@ function ternary_is_safe(string $expr): bool
     $branches = substr($expr, $mm[0][1] + 1);
     $branches = preg_replace('/\b(?:e|number_format|count|htmlspecialchars)(\((?:[^()]++|(?1))*\))/', '', $branches);   // e( ... ) with balanced brackets
     $branches = preg_replace('/\((?:int|float)\)\s*\$\w+(?:\[[^\]]*\])*/', '', $branches);                       // (int)$row['id']
+    $branches = preg_replace('/\((?:int|float)\)\s*[A-Z][A-Z0-9_]+/', '', $branches);                               // (int)POINTS_PER_EVENT
+    $branches = preg_replace('/\bicon\(\s*\'[^\']*\'\s*\)/', '', $branches);                                       // icon('people') = inline SVG helper
     $branches = preg_replace('/\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\]|\\\\.)*"/', '', $branches);                    // 'text' and "text"
     return (bool)preg_match('/^[\s.:?]*$/', $branches);
 }

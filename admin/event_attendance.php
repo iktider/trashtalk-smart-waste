@@ -3,15 +3,14 @@
  * FILE    : admin/event_attendance.php
  * OWNER   : Member 4
  * WHO     : Administrator (logged in)
- * KIND    : page and POST action
- * PURPOSE : Record event attendance and award points once per participant.
- * TABLES  : trashtalk_engage.cleanup_events, event_participants, trashtalk_main.users, rewards
+ * KIND    : page
+ * PURPOSE : Mark who attended an event.   ?id=event_id
+ * TABLES  : event_participants, cleanup_events, trashtalk_main.users
  * USES    : rewards_helper.php, notification_helper.php
- * TODO    :
- *   1. List registered citizens for the selected event.
- *   2. Allow attendance only after the event has started.
- *   3. On the first attendance confirmation, award POINTS_PER_EVENT and event badges.
- *   4. Prevent duplicate points and notify the citizen.
+ * STATUS  : DONE (Member 4)
+ *
+ * The first time a citizen is marked they get POINTS_PER_EVENT points and the 'Event Volunteer' badge.
+ * A saved attendance cannot be unticked, so nobody can get the points twice.
  */
 require_once __DIR__ . '/../includes/auth.php';
 require_login(ROLE_ADMIN);
@@ -19,156 +18,79 @@ require_once __DIR__ . '/../includes/rewards_helper.php';
 require_once __DIR__ . '/../includes/notification_helper.php';
 
 $pdo = db_main();
-$eventId = (int) get('event_id', post('event_id'));
+$id  = (int)get('id');
+$st  = $pdo->prepare('SELECT ev.title, ev.event_date, a.area_name
+                      FROM trashtalk_engage.cleanup_events ev JOIN areas a ON a.area_id = ev.area_id WHERE ev.event_id = ?');
+$st->execute([$id]);
+$event = $st->fetch();
+if (!$event) { flash_set('error', 'That event does not exist.'); redirect('admin/events.php'); }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_verify();
-    $userId = (int) post('user_id');
-
+    $marked = 0;
     try {
-        if ($eventId <= 0 || $userId <= 0) {
-            throw new RuntimeException('Choose a valid event participant.');
+        foreach (array_unique(array_map('intval', (array)($_POST['attended'] ?? []))) as $userId) {
+            $pdo->beginTransaction();
+            $st = $pdo->prepare('UPDATE trashtalk_engage.event_participants SET attended = 1 WHERE event_id = ? AND user_id = ? AND attended = 0');
+            $st->execute([$id, $userId]);
+            $first = $st->rowCount() === 1;                        // true only the first time
+            if ($first) add_points($userId, POINTS_PER_EVENT, 'event', $id);
+            $pdo->commit();
+            if ($first) {
+                $marked++;
+                notify($userId, ROLE_USER, 'Thank you for attending "' . $event['title'] . '". You earned ' . POINTS_PER_EVENT . ' points.');
+                check_and_award_badges($userId);
+            }
         }
-
-        $pdo->beginTransaction();
-
-        $eventStatement = $pdo->prepare(
-            'SELECT event_id, event_date
-               FROM trashtalk_engage.cleanup_events
-              WHERE event_id = ? FOR UPDATE'
-        );
-        $eventStatement->execute([$eventId]);
-        $event = $eventStatement->fetch();
-
-        if (!$event) {
-            throw new RuntimeException('Event not found.');
-        }
-        if (strtotime($event['event_date']) > time()) {
-            throw new RuntimeException('Attendance can only be confirmed after the event has started.');
-        }
-
-        $participantStatement = $pdo->prepare(
-            'SELECT attended
-               FROM trashtalk_engage.event_participants
-              WHERE event_id = ? AND user_id = ? FOR UPDATE'
-        );
-        $participantStatement->execute([$eventId, $userId]);
-        $attended = $participantStatement->fetchColumn();
-
-        if ($attended === false) {
-            throw new RuntimeException('Participant not found for this event.');
-        }
-        if ((int) $attended === 1) {
-            throw new RuntimeException('Attendance has already been confirmed; points cannot be awarded twice.');
-        }
-
-        $pdo->prepare(
-            'UPDATE trashtalk_engage.event_participants
-                SET attended = 1
-              WHERE event_id = ? AND user_id = ?'
-        )->execute([$eventId, $userId]);
-
-        if (!add_points($userId, POINTS_PER_EVENT, 'event', $eventId)) {
-            throw new RuntimeException('Could not award event points.');
-        }
-
-        $pdo->commit();
-
-        // These are follow-up actions. A notification or badge service problem
-        // must not undo or misreport the already committed attendance and points.
-        try {
-            check_and_award_badges($userId, true);
-        } catch (Throwable $exception) {
-            error_log('TrashTalk event badge award failed: ' . $exception->getMessage());
-        }
-        try {
-            notify(
-                $userId,
-                'user',
-                'Your attendance was confirmed. You earned ' . POINTS_PER_EVENT . ' points.'
-            );
-        } catch (Throwable $exception) {
-            error_log('TrashTalk event attendance notification failed: ' . $exception->getMessage());
-        }
-
-        flash_set('success', 'Attendance confirmed and points awarded.');
-    } catch (Throwable $exception) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        flash_set(
-            'error',
-            $exception instanceof RuntimeException
-                ? $exception->getMessage()
-                : 'Could not record attendance. Please try again.'
-        );
+        flash_set($marked ? 'success' : 'info', $marked ? "$marked citizen(s) marked as attended, " . POINTS_PER_EVENT . ' points each.' : 'Nothing new to save.');
+    } catch (Throwable $ex) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        error_log('Attendance: ' . $ex->getMessage());
+        flash_set('error', 'Could not save everybody. Please check the list and try again.');
     }
-
-    redirect('admin/event_attendance.php?event_id=' . $eventId);
+    redirect('admin/event_attendance.php?id=' . $id);
 }
 
-$eventStatement = $pdo->prepare(
-    'SELECT * FROM trashtalk_engage.cleanup_events WHERE event_id = ?'
-);
-$eventStatement->execute([$eventId]);
-$event = $eventStatement->fetch();
-
-if (!$event) {
-    flash_set('error', 'Choose a valid event.');
-    redirect('admin/events.php');
-}
-
-$peopleStatement = $pdo->prepare(
-    'SELECT ep.user_id, ep.attended, ep.joined_at, u.name, u.email
-       FROM trashtalk_engage.event_participants ep
-       JOIN trashtalk_main.users u ON u.user_id = ep.user_id
-      WHERE ep.event_id = ?
-      ORDER BY u.name'
-);
-$peopleStatement->execute([$eventId]);
-$people = $peopleStatement->fetchAll();
-$attendanceOpen = strtotime($event['event_date']) <= time();
+$st = $pdo->prepare('SELECT u.user_id, u.name, u.email, ep.attended, ep.joined_at
+                     FROM trashtalk_engage.event_participants ep JOIN trashtalk_main.users u ON u.user_id = ep.user_id
+                     WHERE ep.event_id = ? ORDER BY u.name');
+$st->execute([$id]);
+$people = $st->fetchAll();
+$open   = count(array_filter($people, fn($x) => !$x['attended']));
 
 $pageTitle = 'Event Attendance';
-$extraCss = ['engage.css'];
-$extraJs = ['notifications.js'];
+$extraCss  = ['engage.css'];
 require_once __DIR__ . '/../includes/header.php';
 ?>
-<h1>Attendance: <?= e($event['title']) ?></h1>
-<p><?= e(fmt_date($event['event_date'])) ?> · <?= e(count($people)) ?> registered</p>
-<div class="table-wrap">
-  <table>
-    <thead>
-      <tr><th>Citizen</th><th>Email</th><th>Joined</th><th>Attendance</th><th>Action</th></tr>
-    </thead>
-    <tbody>
-      <?php foreach ($people as $person): ?>
+<div class="page-head">
+  <div><h1>Attendance: <?= e($event['title']) ?></h1><p><?= e($event['area_name']) ?>, <?= e(fmt_date($event['event_date'])) ?></p></div>
+  <a class="btn btn-secondary" href="<?= e(url('admin/events.php')) ?>">Back to events</a>
+</div>
+<?php if ($open && strtotime($event['event_date']) > time()): ?>
+  <div class="alert alert-info">This event has not started yet. Points are given as soon as you save.</div>
+<?php endif; ?>
+
+<?php if (!$people): ?>
+  <div class="card empty-state"><strong>Nobody joined yet</strong>Citizens who join the event appear here.</div>
+<?php else: ?>
+<form method="post" action="<?= e(url('admin/event_attendance.php?id=' . $id)) ?>">
+  <?= csrf_field() ?>
+  <div class="card table-wrap">
+    <table>
+      <thead><tr><th class="tick">Attended</th><th>Citizen</th><th>Joined on</th><th>Points</th></tr></thead>
+      <tbody>
+      <?php foreach ($people as $x): ?>
         <tr>
-          <td><?= e($person['name']) ?></td>
-          <td><?= e($person['email']) ?></td>
-          <td><?= e(fmt_date($person['joined_at'])) ?></td>
-          <td><?= (int) $person['attended'] === 1 ? 'Attended' : 'Not marked' ?></td>
-          <td>
-            <?php if ((int) $person['attended'] === 1): ?>
-              <span class="status-pill">Points awarded</span>
-            <?php elseif ($attendanceOpen): ?>
-              <form method="post">
-                <?= csrf_field() ?>
-                <input type="hidden" name="event_id" value="<?= e($eventId) ?>">
-                <input type="hidden" name="user_id" value="<?= e($person['user_id']) ?>">
-                <button class="btn btn-small" type="submit">Mark attended (+<?= e(POINTS_PER_EVENT) ?> points)</button>
-              </form>
-            <?php else: ?>
-              <span class="muted">Available after event starts</span>
-            <?php endif; ?>
-          </td>
+          <td class="tick"><input type="checkbox" id="u<?= (int)$x['user_id'] ?>" name="attended[]" value="<?= (int)$x['user_id'] ?>"<?= $x['attended'] ? ' checked disabled' : '' ?>></td>
+          <td><label class="plain" for="u<?= (int)$x['user_id'] ?>"><strong><?= e($x['name']) ?></strong></label><small><?= e($x['email']) ?></small></td>
+          <td><?= e(fmt_date($x['joined_at'])) ?></td>
+          <td><?= $x['attended'] ? '+' . (int)POINTS_PER_EVENT . ' given' : '-' ?></td>
         </tr>
       <?php endforeach; ?>
-      <?php if (!$people): ?>
-        <tr><td colspan="5">No registered participants.</td></tr>
-      <?php endif; ?>
-    </tbody>
-  </table>
-</div>
-<p><a href="<?= e(url('admin/events.php')) ?>">Back to events</a></p>
+      </tbody>
+    </table>
+  </div>
+  <?php if ($open): ?><button class="btn" type="submit">Save attendance</button><?php endif; ?>
+</form>
+<?php endif; ?>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

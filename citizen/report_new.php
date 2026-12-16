@@ -20,16 +20,16 @@ if($loc===''||mb_strlen($loc)>255)$errors[]='Location is required (maximum 255 c
 if(!preg_match('/^[0-9+()\s-]{7,20}$/',$mob))$errors[]='Enter a valid mobile number.';
 if(!$errors){$photo=null;try{$photo=upload_image($_FILES['photo']??[],UPLOAD_REPORTS_DIR,'report');
 $db->beginTransaction();$s=$db->prepare("INSERT INTO waste_reports(user_id,area_id,type_id,location,mobile,photo,status) VALUES(?,?,?,?,?,?,'Pending')");$s->execute([current_id(),$a,$t,$loc,$mob,$photo]);$id=(int)$db->lastInsertId();log_new_report($id,current_id());$db->commit();
+notify(current_id(),'user',"Your waste report #$id was submitted.");
 try{$assigned=dispatch_report($id,'auto');}
 catch(Throwable $x){error_log('Dispatch: '.$x->getMessage());$assigned=false;}
-notify(current_id(),'user',"Your waste report #$id was submitted.");
 foreach($db->query('SELECT admin_id FROM admins')->fetchAll(PDO::FETCH_COLUMN) as $admin)notify((int)$admin,'admin',"New waste report #$id submitted.");flash_set('success',$assigned?'Report submitted and assigned.':'Report submitted; it is pending collector assignment.');redirect('citizen/report_view.php?id='.$id);
-}catch(Throwable $x){if($db->inTransaction())$db->rollBack();if($photo&&is_file(UPLOAD_REPORTS_DIR.$photo))@unlink(UPLOAD_REPORTS_DIR.$photo);error_log($x->getMessage());$errors[]='Could not save the report. Please try again.';}}}
+}catch(Throwable $x){if($db->inTransaction())$db->rollBack();if($photo&&is_file(UPLOAD_REPORTS_DIR.$photo))@unlink(UPLOAD_REPORTS_DIR.$photo);error_log($x->getMessage());$errors[]=$x instanceof RuntimeException&&!$x instanceof PDOException?$x->getMessage():'Could not save the report. Please try again.';}}}
 $pageTitle='Report Waste';
 $extraCss=['reports.css'];
 $extraJs=['report_form.js'];
 require_once __DIR__.'/../includes/header.php';?>
-<section class="report-page"><div class="page-heading"><div><p class="eyebrow">CITIZEN SERVICE</p><h1>Report Waste</h1><p class="muted">Tell us where waste needs to be collected.</p></div><a class="btn btn-secondary" href="<?=e(url('citizen/report_list.php'))?>">My reports</a></div>
+<section class="report-page"><div class="page-heading"><div><h1>Report Waste</h1><p class="muted">Tell us where waste needs to be collected.</p></div><a class="btn btn-secondary" href="<?=e(url('citizen/report_list.php'))?>">My reports</a></div>
 <?php foreach($errors as $error):?>
     <div class="alert alert-error"><?=e($error)?></div><?php endforeach;?>
 <form class="card report-form" method="post" enctype="multipart/form-data"><?=csrf_field()?><div class="form-grid">

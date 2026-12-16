@@ -1,86 +1,110 @@
 <?php
-// OWNER: Member 3
-require_once __DIR__ . '/../config/config.php';
-require_once __DIR__ . '/../config/database.php';
-require_once __DIR__ . '/../includes/functions.php';
+/**
+ * FILE    : admin/collectors.php
+ * OWNER   : Member 3
+ * WHO     : Administrator (logged in)
+ * KIND    : page
+ * PURPOSE : List and search collectors.
+ * TABLES  : collectors, collector_waste_types, waste_types, areas, collector_dispatch
+ * USES    : functions.php paginate()
+ * STATUS  : DONE (Member 3)
+ */
 require_once __DIR__ . '/../includes/auth.php';
-
 require_login(ROLE_ADMIN);
-$extraCss = ['dispatch.css'];
 
-$pdo = db_main();
-$sql = "
-    SELECT c.collector_id, c.name, c.phone, c.vehicle_type, c.availability, c.status,
-           a.area_name,
-           GROUP_CONCAT(wt.type_name ORDER BY wt.type_name SEPARATOR ', ') AS waste_types,
-           (SELECT COUNT(*) FROM collector_dispatch cd
-            WHERE cd.collector_id = c.collector_id
-              AND cd.dispatch_status IN ('Assigned', 'In Progress')) AS active_tasks
-    FROM collectors c
-    LEFT JOIN areas a ON c.area_id = a.area_id
-    LEFT JOIN collector_waste_types cwt ON c.collector_id = cwt.collector_id
-    LEFT JOIN waste_types wt ON cwt.type_id = wt.type_id
-    GROUP BY c.collector_id, c.name, c.phone, c.vehicle_type, c.availability, c.status, a.area_name
-    ORDER BY c.collector_id DESC
-";
-$collectors = $pdo->query($sql)->fetchAll();
+$pdo    = db_main();
+$q      = get('q');
+$areaId = (int)get('area_id');
+$status = in_array(get('status'), ['active', 'inactive'], true) ? get('status') : '';
+$where  = [];
+$params = [];
+if ($q !== '') {
+    $like    = '%' . addcslashes($q, '%_\\') . '%';
+    $where[] = '(c.name LIKE ? OR c.phone LIKE ?)';
+    array_push($params, $like, $like);
+}
+if ($areaId > 0)    { $where[] = 'c.area_id = ?'; $params[] = $areaId; }
+if ($status !== '') { $where[] = 'c.status = ?';  $params[] = $status; }
+$whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
 
+$st = $pdo->prepare("SELECT COUNT(*) FROM collectors c $whereSql");
+$st->execute($params);
+$p = paginate((int)$st->fetchColumn());
+
+$st = $pdo->prepare(
+    "SELECT c.collector_id, c.name, c.phone, c.vehicle_type, c.availability, c.status, a.area_name,
+            (SELECT GROUP_CONCAT(t.type_name ORDER BY t.type_name SEPARATOR '|')
+               FROM collector_waste_types w JOIN waste_types t ON t.type_id = w.type_id
+              WHERE w.collector_id = c.collector_id) AS types,
+            (SELECT COUNT(*) FROM collector_dispatch d
+              WHERE d.collector_id = c.collector_id AND d.dispatch_status IN ('Assigned', 'In Progress')) AS open_tasks
+     FROM collectors c JOIN areas a ON a.area_id = c.area_id
+     $whereSql ORDER BY c.status, c.name
+     LIMIT {$p['limit']} OFFSET {$p['offset']}"
+);
+$st->execute($params);
+$collectors = $st->fetchAll();
+$areas = $pdo->query('SELECT area_id, area_name FROM areas ORDER BY area_name')->fetchAll();
+
+$pageTitle = 'Manage Collectors';
+$extraCss  = ['dispatch.css'];
 require_once __DIR__ . '/../includes/header.php';
 ?>
-<div class="container dispatch-wrap">
-    <div class="page-head">
-        <h2>Collector Management</h2>
-        <a href="collector_form.php" class="btn btn-primary">+ Add Collector</a>
-    </div>
+<div class="page-head">
+  <div>
+    <h1>Collectors</h1>
+    <p>A report goes to an available collector who covers its area and handles its waste type.</p>
+  </div>
+  <a class="btn" href="<?= e(url('admin/collector_form.php')) ?>">Add collector</a>
+</div>
 
-    <table class="data-table">
-        <thead>
-            <tr>
-                <th>ID</th>
-                <th>Name</th>
-                <th>Phone</th>
-                <th>Area</th>
-                <th>Vehicle</th>
-                <th>Waste Types</th>
-                <th>Availability</th>
-                <th>Open Tasks</th>
-                <th>Status</th>
-                <th>Actions</th>
-            </tr>
-        </thead>
-        <tbody>
-        <?php if (empty($collectors)): ?>
-            <tr><td colspan="10">No collectors found.</td></tr>
-        <?php else: ?>
-            <?php foreach ($collectors as $col): ?>
-                <tr>
-                    <td>#<?= e((string)$col['collector_id']) ?></td>
-                    <td><?= e((string)$col['name']) ?></td>
-                    <td><?= e((string)$col['phone']) ?></td>
-                    <td><?= e((string)($col['area_name'] ?? 'Unassigned')) ?></td>
-                    <td><?= e((string)($col['vehicle_type'] ?? '—')) ?></td>
-                    <td><?= e((string)($col['waste_types'] ?? 'None')) ?></td>
-                    <td><?= e(ucfirst(str_replace('_', ' ', (string)$col['availability']))) ?></td>
-                    <td><?= e((string)$col['active_tasks']) ?></td>
-                    <td>
-                        <span class="badge <?= $col['status'] === 'active' ? 'badge-success' : 'badge-muted' ?>">
-                            <?= e(ucfirst((string)$col['status'])) ?>
-                        </span>
-                    </td>
-                    <td class="action-cell">
-                        <a href="collector_form.php?id=<?= (int)$col['collector_id'] ?>" class="btn btn-sm">Edit</a>
-                        <form method="POST" action="collector_toggle.php" style="display:inline;">
-                            <?= csrf_field() ?>
-                            <input type="hidden" name="collector_id" value="<?= (int)$col['collector_id'] ?>">
-                            <button type="submit" class="btn btn-sm btn-warning">
-                                <?= $col['status'] === 'active' ? 'Deactivate' : 'Activate' ?>
-                            </button>
-                        </form>
-                    </td>
-                </tr>
-            <?php endforeach; ?>
-        <?php endif; ?>
-        </tbody>
-    </table>
+<form method="get" action="<?= e(url('admin/collectors.php')) ?>" class="filter-bar">
+  <div><label for="q">Name or phone</label><input id="q" name="q" type="text" value="<?= e($q) ?>"></div>
+  <div><label for="area_id">Area</label>
+    <select id="area_id" name="area_id"><option value="">All areas</option>
+      <?php foreach ($areas as $a): ?><option value="<?= (int)$a['area_id'] ?>"<?= $areaId === (int)$a['area_id'] ? ' selected' : '' ?>><?= e($a['area_name']) ?></option><?php endforeach; ?>
+    </select></div>
+  <div><label for="status">Account</label>
+    <select id="status" name="status"><option value="">All</option>
+      <option value="active"<?= $status === 'active' ? ' selected' : '' ?>>Active</option>
+      <option value="inactive"<?= $status === 'inactive' ? ' selected' : '' ?>>Inactive</option>
+    </select></div>
+  <button class="btn btn-secondary" type="submit">Search</button>
+  <a class="btn btn-secondary" href="<?= e(url('admin/collectors.php')) ?>">Reset</a>
+</form>
+
+<div class="card table-wrap">
+<?php if (!$collectors): ?>
+  <div class="empty-state"><strong>No collectors found</strong>Change the search, or add a collector.</div>
+<?php else: ?>
+  <table>
+    <thead><tr><th>Collector</th><th>Area</th><th>Waste types</th><th>Vehicle</th><th>Availability</th><th>Account</th><th class="num-col">Open tasks</th><th>Actions</th></tr></thead>
+    <tbody>
+    <?php foreach ($collectors as $c): $active = $c['status'] === 'active'; ?>
+      <tr>
+        <td><strong><?= e($c['name']) ?></strong><small><?= e($c['phone']) ?></small></td>
+        <td><?= e($c['area_name']) ?></td>
+        <td><div class="waste-list">
+          <?php foreach (array_filter(explode('|', (string)$c['types'])) as $type): ?><?= waste_mark($type) ?><?php endforeach; ?>
+          <?php if (!$c['types']): ?><span class="muted">None yet</span><?php endif; ?>
+        </div></td>
+        <td><?= e($c['vehicle_type'] ?: '-') ?></td>
+        <td><?= status_badge(str_replace('_', ' ', $c['availability'])) ?></td>
+        <td><?= status_badge($c['status']) ?></td>
+        <td class="num-col"><?= (int)$c['open_tasks'] ?></td>
+        <td><div class="row-actions">
+          <a class="btn btn-sm btn-secondary" href="<?= e(url('admin/collector_form.php?id=' . (int)$c['collector_id'])) ?>">Edit</a>
+          <form method="post" action="<?= e(url('admin/collector_toggle.php')) ?>">
+            <?= csrf_field() ?>
+            <input type="hidden" name="collector_id" value="<?= (int)$c['collector_id'] ?>">
+            <button class="btn btn-sm <?= $active ? 'btn-danger' : 'btn-secondary' ?>" type="submit" data-confirm="<?= $active ? 'Deactivate' : 'Activate' ?> <?= e($c['name']) ?>?"><?= $active ? 'Deactivate' : 'Activate' ?></button>
+          </form>
+        </div></td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+  <?= pagination_links($p) ?>
+<?php endif; ?>
 </div>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

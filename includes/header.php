@@ -21,10 +21,10 @@ $extraCss  = $extraCss  ?? [];
     <link rel="stylesheet" href="<?= e(url('assets/css/' . $css)) ?>">
   <?php endforeach; ?>
 </head>
-<body>
+<body class="<?= is_logged_in() ? 'app' : 'public' ?>">
 <a class="skip-link" href="#main">Skip to the content</a>
 <?php require __DIR__ . '/navbar.php'; ?>
 <main class="container" id="main">
 <?php foreach (flash_get() as $f): ?>
-  <div class="alert alert-<?= e($f['type']) ?>"><?= e($f['message']) ?></div>
+  <div class="alert alert-flash alert-<?= e($f['type']) ?>" role="status"><?= e($f['message']) ?></div>
 <?php endforeach; ?>

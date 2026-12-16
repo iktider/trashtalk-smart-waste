@@ -3,104 +3,57 @@
  * FILE    : citizen/redeem.php
  * OWNER   : Member 4
  * WHO     : Citizen (logged in)
- * KIND    : POST action
- * PURPOSE : Submit a reward redemption and deduct points exactly once.
- * TABLES  : trashtalk_main.rewards, trashtalk_engage.reward_items, reward_redemptions, points_ledger
+ * KIND    : action (POST only)
+ * PURPOSE : Citizen spends points on a reward item.
+ * TABLES  : rewards, reward_items, reward_redemptions, points_ledger
  * USES    : rewards_helper.php, notification_helper.php
- * TODO    :
- *   1. Check that the selected reward is active and has stock.
- *   2. Create a pending redemption and deduct points using deduct_points().
- *   3. Reduce stock in the same transaction and notify administrators.
+ * STATUS  : DONE (Member 4)
+ *
+ * Stock, redemption row and points change in ONE transaction (both databases through db_main()):
+ * either everything is saved or nothing is, also when two citizens take the last item at the same moment.
  */
 require_once __DIR__ . '/../includes/auth.php';
 require_login(ROLE_USER);
 require_once __DIR__ . '/../includes/rewards_helper.php';
 require_once __DIR__ . '/../includes/notification_helper.php';
 
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    http_response_code(405);
-    exit('POST only');
-}
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); exit('POST only'); }
 csrf_verify();
 
-$itemId = (int) post('item_id');
-$userId = current_id();
-$pdo = db_main();
-$redemptionId = 0;
+$itemId = (int)post('item_id');
+$me     = current_id();
+$pdo    = db_main();
+ensure_reward_row($me);
 
+$pdo->beginTransaction();
 try {
-    if ($itemId <= 0) {
-        throw new RuntimeException('Choose a valid reward item.');
+    $error = '';
+    $take  = $pdo->prepare("UPDATE trashtalk_engage.reward_items SET stock = stock - 1 WHERE item_id = ? AND status = 'active' AND stock > 0");
+    $take->execute([$itemId]);
+    if ($take->rowCount() !== 1) {
+        $error = 'This reward is not available any more.';
+    } else {
+        $st = $pdo->prepare('SELECT title, points_cost FROM trashtalk_engage.reward_items WHERE item_id = ?');
+        $st->execute([$itemId]);
+        $item = $st->fetch();
+        $pdo->prepare('INSERT INTO trashtalk_engage.reward_redemptions (reward_id, item_id) SELECT reward_id, ? FROM rewards WHERE user_id = ?')
+            ->execute([$itemId, $me]);
+        $redemptionId = (int)$pdo->lastInsertId();
+        if (!deduct_points($me, (int)$item['points_cost'], $redemptionId)) $error = 'You do not have enough points for this reward.';
     }
-
-    $pdo->beginTransaction();
-
-    $itemStatement = $pdo->prepare(
-        "SELECT item_id, title, points_cost, stock
-           FROM trashtalk_engage.reward_items
-          WHERE item_id = ? AND status = 'active'
-          FOR UPDATE"
-    );
-    $itemStatement->execute([$itemId]);
-    $item = $itemStatement->fetch();
-
-    if (!$item || (int) $item['stock'] < 1) {
-        throw new RuntimeException('This reward is out of stock or unavailable.');
-    }
-
-    $rewardStatement = $pdo->prepare(
-        'SELECT reward_id, reward_points FROM rewards WHERE user_id = ? FOR UPDATE'
-    );
-    $rewardStatement->execute([$userId]);
-    $reward = $rewardStatement->fetch();
-
-    if (!$reward || (int) $reward['reward_points'] < (int) $item['points_cost']) {
-        throw new RuntimeException('You do not have enough points for this reward.');
-    }
-
-    $pdo->prepare(
-        "INSERT INTO trashtalk_engage.reward_redemptions (reward_id, item_id, status)
-         VALUES (?, ?, 'Pending')"
-    )->execute([(int) $reward['reward_id'], $itemId]);
-    $redemptionId = (int) $pdo->lastInsertId();
-
-    if (!deduct_points($userId, (int) $item['points_cost'], $redemptionId)) {
-        throw new RuntimeException('You do not have enough points for this reward.');
-    }
-
-    $stockUpdate = $pdo->prepare(
-        'UPDATE trashtalk_engage.reward_items
-            SET stock = stock - 1
-          WHERE item_id = ? AND stock > 0'
-    );
-    $stockUpdate->execute([$itemId]);
-    if ($stockUpdate->rowCount() !== 1) {
-        throw new RuntimeException('This reward is no longer available.');
-    }
-
-    $pdo->commit();
-
-    try {
-        $admins = $pdo->query('SELECT admin_id FROM admins')->fetchAll(PDO::FETCH_COLUMN);
-        foreach ($admins as $adminId) {
-            notify((int) $adminId, 'admin', 'New reward redemption request #' . $redemptionId . '.');
-        }
-    } catch (Throwable $notificationError) {
-        error_log('TrashTalk redemption notification failed: ' . $notificationError->getMessage());
-    }
-
-    flash_set('success', 'Redemption request submitted. Points have been deducted pending admin review.');
-} catch (Throwable $exception) {
-    if ($pdo->inTransaction()) {
-        $pdo->rollBack();
-    }
-
-    flash_set(
-        'error',
-        $exception instanceof RuntimeException
-            ? $exception->getMessage()
-            : 'Could not process your redemption. Please try again.'
-    );
+    $error === '' ? $pdo->commit() : $pdo->rollBack();
+} catch (Throwable $ex) {
+    $pdo->rollBack();
+    error_log('Redeem: ' . $ex->getMessage());
+    $error = 'Could not redeem the reward. Please try again.';
 }
 
+if ($error !== '') {
+    flash_set('error', $error);
+} else {
+    foreach ($pdo->query('SELECT admin_id FROM admins')->fetchAll(PDO::FETCH_COLUMN) as $adminId) {
+        notify((int)$adminId, ROLE_ADMIN, current_name() . ' wants to redeem "' . $item['title'] . '".');
+    }
+    flash_set('success', 'You redeemed "' . $item['title'] . '". An administrator will confirm it.');
+}
 redirect('citizen/rewards.php');

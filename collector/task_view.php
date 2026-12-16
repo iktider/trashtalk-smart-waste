@@ -1,88 +1,110 @@
 <?php
-// OWNER: Member 3
-require_once __DIR__ . '/../config/config.php';
-require_once __DIR__ . '/../config/database.php';
-require_once __DIR__ . '/../includes/functions.php';
+/**
+ * FILE    : collector/task_view.php
+ * OWNER   : Member 3
+ * WHO     : Collector (logged in)
+ * KIND    : page
+ * PURPOSE : One assigned task and the update form.   ?id=report_id
+ * TABLES  : waste_reports, collector_dispatch, areas, waste_types, users
+ * USES    : report_helper.php get_report_timeline()
+ * STATUS  : DONE (Member 3)
+ *
+ * The steps are Assigned -> In Progress -> Completed. The form always offers the next step only.
+ */
 require_once __DIR__ . '/../includes/auth.php';
-
 require_login(ROLE_COLLECTOR);
-$extraCss = ['dispatch.css'];
-$cid = (int)current_id();
-$reportId = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+require_once __DIR__ . '/../includes/report_helper.php';
 
-$pdo = db_main();
-$st = $pdo->prepare("
-    SELECT r.*, a.area_name, wt.type_name, cd.dispatch_id, cd.dispatch_status, cd.proof_photo
-    FROM waste_reports r
-    INNER JOIN collector_dispatch cd ON r.report_id = cd.report_id
-    LEFT JOIN areas a ON r.area_id = a.area_id
-    LEFT JOIN waste_types wt ON r.type_id = wt.type_id
-    WHERE r.report_id = ?
-      AND cd.collector_id = ?
-      AND cd.dispatch_status != 'Reassigned'
-    ORDER BY cd.dispatch_id DESC
-    LIMIT 1
-");
-$st->execute([$reportId, $cid]);
+$id = (int)get('id');
+$st = db_main()->prepare(
+    "SELECT d.dispatch_status, d.proof_photo, r.report_id, r.location, r.mobile, r.photo, r.created_at,
+            a.area_name, t.type_name, t.handling_note, u.name AS citizen
+     FROM collector_dispatch d
+     JOIN waste_reports r ON r.report_id = d.report_id
+     JOIN areas a ON a.area_id = r.area_id
+     JOIN waste_types t ON t.type_id = r.type_id
+     JOIN users u ON u.user_id = r.user_id
+     WHERE d.report_id = ? AND d.collector_id = ? AND d.dispatch_status <> 'Reassigned'
+     ORDER BY d.dispatch_id DESC LIMIT 1"
+);
+$st->execute([$id, current_id()]);
 $task = $st->fetch();
-
-if (!$task) {
-    require_once __DIR__ . '/../includes/header.php';
-    echo '<div class="container dispatch-wrap"><div class="alert alert-danger">Task not found or you are not assigned to this report.</div><a href="dashboard.php" class="btn">Back to Tasks</a></div>';
-    require_once __DIR__ . '/../includes/footer.php';
-    exit;
+if (!$task) {                                          // not this collector's task (or no longer)
+    flash_set('error', 'This task is not on your list.');
+    redirect('collector/dashboard.php');
 }
+$next     = ['Assigned' => 'In Progress', 'In Progress' => 'Completed'][$task['dispatch_status']] ?? null;
+$steps    = ['Assigned', 'In Progress', 'Completed'];
+$stepNow  = array_search($task['dispatch_status'], $steps, true);
+$timeline = get_report_timeline($id);
 
+$pageTitle = 'Task #' . $id;
+$extraCss  = ['dispatch.css'];
+$extraJs   = ['report_form.js'];
 require_once __DIR__ . '/../includes/header.php';
 ?>
-<div class="container dispatch-wrap">
-    <div class="page-head">
-        <h2>Task Details — Report #<?= e((string)$task['report_id']) ?></h2>
-        <a href="dashboard.php" class="btn">Back to Tasks</a>
-    </div>
+<div class="page-head">
+  <div>
+    <h1><?= e($task['location']) ?></h1>
+    <p>Report #<?= (int)$id ?> in <?= e($task['area_name']) ?></p>
+  </div>
+  <a class="btn btn-secondary" href="<?= e(url('collector/dashboard.php')) ?>">Back to my tasks</a>
+</div>
 
+<ol class="track" aria-label="Progress">
+  <?php foreach ($steps as $i => $step): ?>
+    <li class="<?= $i <= $stepNow ? 'done' : '' ?>"<?= $i === $stepNow ? ' aria-current="step"' : '' ?>><?= e($step) ?></li>
+  <?php endforeach; ?>
+</ol>
+
+<div class="task-grid">
+  <div>
     <div class="card">
-        <p><strong>Area:</strong> <?= e((string)$task['area_name']) ?> | <strong>Waste Type:</strong> <?= e((string)$task['type_name']) ?></p>
-        <p><strong>Location:</strong> <?= e((string)$task['location']) ?></p>
-        <p><strong>Citizen Phone:</strong> <?= e((string)$task['mobile']) ?></p>
-        <p><strong>Current Status:</strong> <?= e((string)$task['status']) ?></p>
-        <p><strong>Reported At:</strong> <?= e((string)$task['created_at']) ?></p>
-
-        <?php if (!empty($task['photo'])): ?>
-            <p><strong>Citizen Waste Photo:</strong><br>
-                <img src="../uploads/reports/<?= e((string)$task['photo']) ?>" alt="Citizen waste photo" style="max-width:320px; height:auto;">
-            </p>
-        <?php endif; ?>
-
-        <?php if (!empty($task['proof_photo'])): ?>
-            <p><strong>Uploaded Proof-of-Cleanup Photo:</strong><br>
-                <img src="../uploads/proof/<?= e((string)$task['proof_photo']) ?>" alt="Proof of cleanup photo" style="max-width:320px; height:auto;">
-            </p>
-        <?php endif; ?>
+      <?php if ($task['photo']): ?><img class="photo-full task-photo" src="<?= e(UPLOAD_REPORTS_URL . $task['photo']) ?>" alt="Photo sent by the citizen"><?php endif; ?>
+      <dl class="facts">
+        <dt>Waste type</dt><dd><?= waste_mark($task['type_name']) ?></dd>
+        <?php if ($task['handling_note']): ?><dt>Handling</dt><dd><?= e($task['handling_note']) ?></dd><?php endif; ?>
+        <dt>Location</dt><dd><?= e($task['location']) ?>, <?= e($task['area_name']) ?></dd>
+        <dt>Citizen</dt><dd><?= e($task['citizen']) ?></dd>
+        <dt>Mobile</dt><dd><a href="tel:<?= e(preg_replace('/[^0-9+]/', '', $task['mobile'])) ?>"><?= e($task['mobile']) ?></a></dd>
+        <dt>Reported</dt><dd><?= e(fmt_date($task['created_at'])) ?></dd>
+      </dl>
     </div>
-
-    <?php if (in_array((string)$task['status'], ['Assigned', 'In Progress'], true)): ?>
-        <form method="POST" action="task_update.php" enctype="multipart/form-data" class="card-form">
-            <?= csrf_field() ?>
-            <input type="hidden" name="report_id" value="<?= (int)$task['report_id'] ?>">
-            <input type="hidden" name="dispatch_id" value="<?= (int)$task['dispatch_id'] ?>">
-
-            <label>Next Status</label>
-            <select name="new_status" required>
-                <?php if ((string)$task['status'] === 'Assigned'): ?>
-                    <option value="In Progress">In Progress</option>
-                <?php endif; ?>
-                <option value="Completed">Completed (Proof Photo Required)</option>
-            </select>
-
-            <label>Progress / Completion Note</label>
-            <input type="text" name="remark" placeholder="e.g., Waste picked up and area cleaned" required>
-
-            <label>Proof-of-Cleanup Photo (JPG, PNG, WEBP — max 2 MB)</label>
-            <input type="file" name="proof_photo" accept="image/jpeg,image/png,image/webp">
-
-            <button type="submit" class="btn btn-primary">Update Task</button>
-        </form>
+    <?php if ($task['proof_photo']): ?>
+      <div class="card">
+        <h2>Proof of cleanup</h2>
+        <img class="photo-full task-photo" src="<?= e(UPLOAD_PROOF_URL . $task['proof_photo']) ?>" alt="The place after the cleanup">
+      </div>
     <?php endif; ?>
+  </div>
+
+  <div>
+    <?php if ($next): ?>
+    <form class="card" method="post" enctype="multipart/form-data" action="<?= e(url('collector/task_update.php')) ?>">
+      <?= csrf_field() ?>
+      <input type="hidden" name="report_id" value="<?= (int)$id ?>">
+      <input type="hidden" name="new_status" value="<?= e($next) ?>">
+      <h2><?= $next === 'In Progress' ? 'Start this task' : 'Finish this task' ?></h2>
+      <p class="muted"><?= $next === 'In Progress' ? 'The citizen sees that you are on the way.' : 'A photo of the clean place is required.' ?></p>
+      <?php if ($next === 'Completed'): ?>
+        <label for="report-photo">Proof photo</label>
+        <input id="report-photo" name="proof" type="file" accept="image/jpeg,image/png,image/webp" required>
+        <span class="hint">JPG, PNG or WEBP, at most 2 MB.</span>
+        <img id="photo-preview" class="photo-full mt-1" alt="Preview of the proof photo" hidden>
+      <?php endif; ?>
+      <label for="note">Note (optional)</label>
+      <textarea id="note" name="note" maxlength="200"></textarea>
+      <div class="form-foot"><button class="btn btn-block" type="submit">Set to <?= e($next) ?></button></div>
+    </form>
+    <?php endif; ?>
+    <div class="card">
+      <h2>Status timeline</h2>
+      <ol class="timeline">
+        <?php foreach ($timeline as $row): ?>
+          <li><strong><?= e($row['new_status']) ?></strong><time><?= e(fmt_date($row['changed_at'])) ?></time><p><?= e($row['remark']) ?></p></li>
+        <?php endforeach; ?>
+      </ol>
+    </div>
+  </div>
 </div>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

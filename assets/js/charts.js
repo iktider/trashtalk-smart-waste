@@ -1,205 +1,111 @@
-// OWNER: Member 3
+// assets/js/charts.js | OWNER: Member 3
+// Draws every <div data-chart="..."> on admin/analytics.php with plain JavaScript (HTML bars and an SVG column chart).
+// The numbers come from api/chart_data.php as {labels: [...], values: [...]}. No libraries.
 (function () {
-    "use strict";
+  'use strict';
+  var SVG = 'http://www.w3.org/2000/svg';
+  var GREEN = '#0f6b47';
 
-    function clearAndDrawEmpty(canvas, message) {
-        if (!canvas) return;
-        const ctx = canvas.getContext("2d");
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = "#64748b";
-        ctx.font = "13px system-ui, -apple-system, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(message || "No data available", canvas.width / 2, canvas.height / 2);
-    }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  function svg(tag, attrs, text) {
+    var n = document.createElementNS(SVG, tag);
+    Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+  function num(v) { return v.toLocaleString('en-US', { maximumFractionDigits: 1 }); }
+  function unitOf(v, unit) { return v === 1 ? unit.replace(/s$/, '') : unit; }
 
-    function drawBarChart(canvas, items, labelKey, valueKey, barColor) {
-        if (!canvas) return;
-        if (!Array.isArray(items) || items.length === 0) {
-            clearAndDrawEmpty(canvas, "No chart records yet");
-            return;
+  /* horizontal bars: name, bar, number */
+  function bars(box, data, unit) {
+    var max = Math.max.apply(null, data.values.concat([0])) || 1;
+    var list = el('ul', 'bars');
+    data.labels.forEach(function (label, i) {
+      var v = data.values[i];
+      var row = el('li');
+      row.title = label + ': ' + num(v) + ' ' + unitOf(v, unit);
+      var track = el('span', 'bar-track');
+      var fill = el('span', 'bar-fill');
+      fill.style.width = (v / max * 100) + '%';
+      fill.style.background = data.colors ? data.colors[i] : GREEN;
+      track.appendChild(fill);
+      row.appendChild(el('span', 'bar-name', label));
+      row.appendChild(track);
+      row.appendChild(el('span', 'bar-value', num(v)));
+      list.appendChild(row);
+    });
+    box.appendChild(list);
+  }
+
+  /* round axis top: 1, 2, 5, 10, 20, 50 ... with whole-number steps */
+  function niceStep(max) {
+    var raw = Math.max(1, max / 4), pow = Math.pow(10, Math.floor(Math.log10(raw)));
+    var m = [1, 2, 5, 10].filter(function (x) { return x * pow >= raw; })[0];
+    return m * pow;
+  }
+
+  /* columns over time; redrawn when the width changes so the text never gets stretched */
+  function columns(box, data, unit) {
+    var plot = el('div', 'columns'), tip = el('div', 'chart-tip');
+    tip.hidden = true;
+    plot.appendChild(tip);
+    box.appendChild(plot);
+
+    function draw() {
+      var old = plot.querySelector('svg');
+      if (old) old.remove();
+      var W = Math.max(280, plot.clientWidth), H = 260, left = 34, bottom = 26, top = 18;
+      var max = Math.max.apply(null, data.values.concat([0]));
+      var step = niceStep(max), yMax = Math.max(step, Math.ceil(max / step) * step);
+      var slot = (W - left) / data.values.length, w = Math.min(24, slot * 0.6);
+      var y = function (v) { return top + (H - top - bottom) * (1 - v / yMax); };
+      var s = svg('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Reports per month for the last 12 months' });
+      for (var g = 0; g <= yMax; g += step) {
+        s.appendChild(svg('line', { x1: left, x2: W, y1: y(g), y2: y(g), stroke: g === 0 ? '#9aaa9f' : '#e3e9e2' }));
+        s.appendChild(svg('text', { x: left - 8, y: y(g) + 4, 'text-anchor': 'end', 'class': 'axis' }, num(g)));
+      }
+      data.values.forEach(function (v, i) {
+        var cx = left + slot * (i + 0.5), h = y(0) - y(v), r = Math.min(4, h);
+        if (v > 0) {
+          s.appendChild(svg('path', { fill: GREEN, d: 'M' + (cx - w / 2) + ' ' + y(0) + 'v' + (-(h - r)) + 'q0 ' + -r + ' ' + r + ' ' + -r +
+            'h' + (w - 2 * r) + 'q' + r + ' 0 ' + r + ' ' + r + 'v' + (h - r) + 'z' }));
+          if (v === max || i === data.values.length - 1) s.appendChild(svg('text', { x: cx, y: y(v) - 6, 'text-anchor': 'middle', 'class': 'cap' }, num(v)));
         }
-
-        const ctx = canvas.getContext("2d");
-        const w = canvas.width;
-        const h = canvas.height;
-        ctx.clearRect(0, 0, w, h);
-
-        const padLeft = 42;
-        const padRight = 18;
-        const padTop = 24;
-        const padBottom = 56;
-        const plotW = w - padLeft - padRight;
-        const plotH = h - padTop - padBottom;
-
-        const values = items.map((row) => Number(row[valueKey] || 0));
-        const maxVal = Math.max(1, ...values);
-
-        // Horizontal grid & Y axis ticks
-        ctx.strokeStyle = "#e2e8f0";
-        ctx.fillStyle = "#64748b";
-        ctx.font = "11px system-ui, -apple-system, sans-serif";
-        ctx.textAlign = "right";
-
-        const ticks = 4;
-        for (let i = 0; i <= ticks; i++) {
-            const ratio = i / ticks;
-            const y = padTop + plotH - ratio * plotH;
-            const tickVal = Math.round(maxVal * ratio);
-
-            ctx.beginPath();
-            ctx.moveTo(padLeft, y);
-            ctx.lineTo(w - padRight, y);
-            ctx.stroke();
-
-            ctx.fillText(String(tickVal), padLeft - 8, y + 4);
-        }
-
-        // Bars
-        const count = items.length;
-        const slotW = plotW / count;
-        const barW = Math.min(48, Math.max(18, slotW * 0.56));
-
-        items.forEach((row, idx) => {
-            const val = Number(row[valueKey] || 0);
-            const barH = (val / maxVal) * plotH;
-            const x = padLeft + idx * slotW + (slotW - barW) / 2;
-            const y = padTop + plotH - barH;
-
-            ctx.fillStyle = barColor || "#0f766e";
-            ctx.fillRect(x, y, barW, barH);
-
-            // Value label above bar
-            ctx.fillStyle = "#0f172a";
-            ctx.font = "bold 11px system-ui, -apple-system, sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText(String(val), x + barW / 2, y - 5);
-
-            // Category label below axis
-            const rawLabel = String(row[labelKey] || "");
-            const shortLabel = rawLabel.length > 11 ? rawLabel.slice(0, 10) + "…" : rawLabel;
-            ctx.fillStyle = "#334155";
-            ctx.font = "11px system-ui, -apple-system, sans-serif";
-            ctx.fillText(shortLabel, x + barW / 2, padTop + plotH + 16);
+        if (slot > 44 || i % 2 === 1) s.appendChild(svg('text', { x: cx, y: H - 8, 'text-anchor': 'middle', 'class': 'axis' }, data.labels[i].split(' ')[0]));
+        var hit = svg('rect', { x: left + slot * i, y: 0, width: slot, height: H, fill: 'transparent' });
+        hit.addEventListener('mouseenter', function () {
+          tip.textContent = data.labels[i] + ': ' + num(v) + ' ' + unitOf(v, unit);
+          tip.hidden = false;
+          tip.style.left = Math.min(W - 70, Math.max(70, cx)) + 'px';
+          tip.style.top = Math.max(0, y(v) - 40) + 'px';
         });
+        hit.addEventListener('mouseleave', function () { tip.hidden = true; });
+        s.appendChild(hit);
+      });
+      plot.appendChild(s);
     }
+    draw();
+    var timer;
+    window.addEventListener('resize', function () { clearTimeout(timer); timer = setTimeout(draw, 120); });
+  }
 
-    function drawLineChart(canvas, items, labelKey, valueKey, strokeColor) {
-        if (!canvas) return;
-        if (!Array.isArray(items) || items.length === 0) {
-            clearAndDrawEmpty(canvas, "No trend data in the last 7 days");
-            return;
+  document.querySelectorAll('[data-chart]').forEach(function (box) {
+    var name = box.getAttribute('data-chart'), unit = box.getAttribute('data-unit') || '';
+    fetch(window.TRASHTALK.baseUrl + '/api/chart_data.php?chart=' + encodeURIComponent(name), { credentials: 'same-origin' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (data) {
+        if (name === 'avg_time' && data.average !== null) {
+          document.getElementById('avg-time').textContent = num(data.average) + ' ' + unitOf(data.average, 'hours');
         }
-
-        const ctx = canvas.getContext("2d");
-        const w = canvas.width;
-        const h = canvas.height;
-        ctx.clearRect(0, 0, w, h);
-
-        const padLeft = 44;
-        const padRight = 24;
-        const padTop = 26;
-        const padBottom = 46;
-        const plotW = w - padLeft - padRight;
-        const plotH = h - padTop - padBottom;
-
-        const values = items.map((row) => Number(row[valueKey] || 0));
-        const maxVal = Math.max(1, ...values);
-
-        ctx.strokeStyle = "#e2e8f0";
-        ctx.fillStyle = "#64748b";
-        ctx.font = "11px system-ui, -apple-system, sans-serif";
-        ctx.textAlign = "right";
-
-        const ticks = 4;
-        for (let i = 0; i <= ticks; i++) {
-            const ratio = i / ticks;
-            const y = padTop + plotH - ratio * plotH;
-            ctx.beginPath();
-            ctx.moveTo(padLeft, y);
-            ctx.lineTo(w - padRight, y);
-            ctx.stroke();
-            ctx.fillText(String(Math.round(maxVal * ratio)), padLeft - 8, y + 4);
-        }
-
-        const points = items.map((row, idx) => {
-            const val = Number(row[valueKey] || 0);
-            const x = items.length === 1
-                ? padLeft + plotW / 2
-                : padLeft + (idx / (items.length - 1)) * plotW;
-            const y = padTop + plotH - (val / maxVal) * plotH;
-            return { x, y, val, label: String(row[labelKey] || "") };
-        });
-
-        // Line path
-        ctx.strokeStyle = strokeColor || "#1d4ed8";
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        points.forEach((pt, idx) => {
-            if (idx === 0) ctx.moveTo(pt.x, pt.y);
-            else ctx.lineTo(pt.x, pt.y);
-        });
-        ctx.stroke();
-
-        // Dots & labels
-        points.forEach((pt) => {
-            ctx.fillStyle = strokeColor || "#1d4ed8";
-            ctx.beginPath();
-            ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.fillStyle = "#0f172a";
-            ctx.font = "bold 11px system-ui, -apple-system, sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText(String(pt.val), pt.x, pt.y - 9);
-
-            ctx.fillStyle = "#334155";
-            ctx.font = "11px system-ui, -apple-system, sans-serif";
-            ctx.fillText(pt.label.slice(5), pt.x, padTop + plotH + 18);
-        });
-    }
-
-    async function initAnalytics() {
-        const areaCanvas = document.getElementById("chart-by-area");
-        const typeCanvas = document.getElementById("chart-by-type");
-        const statusCanvas = document.getElementById("chart-by-status");
-        const collectorCanvas = document.getElementById("chart-by-collector");
-        const trendCanvas = document.getElementById("chart-daily-trend");
-        const fallbackEl = document.getElementById("analytics-fallback-msg");
-
-        try {
-            const res = await fetch("../api/chart_data.php", { credentials: "same-origin" });
-            if (!res.ok) throw new Error("HTTP " + res.status);
-            const data = await res.json();
-            if (!data.ok) throw new Error(data.error || "Invalid response");
-
-            const ptsEl = document.getElementById("kpi-points");
-            const fbEl = document.getElementById("kpi-feedback");
-            if (ptsEl && data.engagement) {
-                ptsEl.textContent = String(data.engagement.total_points_awarded ?? 0);
-            }
-            if (fbEl && data.engagement) {
-                fbEl.textContent = String(data.engagement.total_feedback ?? 0);
-            }
-
-            drawBarChart(areaCanvas, data.by_area, "label", "total", "#0f766e");
-            drawBarChart(typeCanvas, data.by_type, "label", "total", "#0284c7");
-            drawBarChart(statusCanvas, data.by_status, "status", "total", "#4f46e5");
-            drawBarChart(collectorCanvas, data.by_collector, "label", "completed_count", "#15803d");
-            drawLineChart(trendCanvas, data.daily_trend, "day_date", "total", "#b45309");
-        } catch (err) {
-            if (fallbackEl) {
-                fallbackEl.style.display = "block";
-                fallbackEl.textContent = "Unable to load analytics charts right now.";
-            }
-            [areaCanvas, typeCanvas, statusCanvas, collectorCanvas, trendCanvas].forEach((c) => {
-                clearAndDrawEmpty(c, "Chart unavailable");
-            });
-        }
-    }
-
-    if (document.readyState === "loading") {
-        document.addEventListener("DOMContentLoaded", initAnalytics);
-    } else {
-        initAnalytics();
-    }
+        var empty = name === 'avg_time' ? !data.labels.length : !data.values.some(function (v) { return v > 0; });
+        if (empty) { box.appendChild(el('p', 'empty-state', 'No data yet.')); return; }
+        (box.getAttribute('data-kind') === 'columns' ? columns : bars)(box, data, unit);
+      })
+      .catch(function () { box.appendChild(el('p', 'empty-state', 'The chart could not be loaded. Refresh the page.')); });
+  });
 })();

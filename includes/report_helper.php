@@ -19,21 +19,22 @@ function change_report_status(int $reportId, string $newStatus, string $role, ?i
         throw new InvalidArgumentException("Unknown status: $newStatus");
     }
     $pdo = db_main();
-    $pdo->beginTransaction();
+    $own = !$pdo->inTransaction();        // inside dispatch_report() and task_update.php the caller's transaction is used
+    if ($own) $pdo->beginTransaction();
     try {
         $st = $pdo->prepare('SELECT status FROM waste_reports WHERE report_id = ? FOR UPDATE');
         $st->execute([$reportId]);
         $old = $st->fetchColumn();
-        if ($old === false) { $pdo->rollBack(); return false; }
+        if ($old === false) { if ($own) $pdo->rollBack(); return false; }
 
         $pdo->prepare('UPDATE waste_reports SET status = ? WHERE report_id = ?')->execute([$newStatus, $reportId]);
         $pdo->prepare('INSERT INTO report_status_log (report_id, old_status, new_status, changed_by, remark)
                        VALUES (?, ?, ?, ?, ?)')
             ->execute([$reportId, $old, $newStatus, $actorId, '[' . $role . '] ' . $remark]);
-        $pdo->commit();
+        if ($own) $pdo->commit();
         return true;
     } catch (Throwable $ex) {
-        $pdo->rollBack();
+        if ($own) $pdo->rollBack();
         throw $ex;
     }
 }

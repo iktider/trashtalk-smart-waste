@@ -3,162 +3,118 @@
  * FILE    : admin/reward_items.php
  * OWNER   : Member 4
  * WHO     : Administrator (logged in)
- * KIND    : page and POST action
- * PURPOSE : Manage the reward catalogue shown to citizens.
- * TABLES  : trashtalk_engage.reward_items, reward_redemptions
- * USES    : auth.php, database.php, functions.php
- * TODO    :
- *   1. List reward items and their cost, stock and active status.
- *   2. Add and edit reward items.
- *   3. Delete only items with no redemption history; otherwise deactivate them.
+ * KIND    : page
+ * PURPOSE : Admin manages the reward catalog.   ?edit=ID loads one item into the form.
+ * TABLES  : reward_items (+ read-only: reward_redemptions)
+ * STATUS  : DONE (Member 4)
+ * An item that citizens already redeemed cannot be deleted (their history needs it): set it to inactive.
  */
 require_once __DIR__ . '/../includes/auth.php';
 require_login(ROLE_ADMIN);
 
-$pdo = db_engage();
+$pdo    = db_engage();
+$editId = (int)get('edit');
+$form   = ['title' => '', 'description' => '', 'points_cost' => '', 'stock' => '', 'status' => 'active'];
+if ($editId > 0) {
+    $st = $pdo->prepare('SELECT title, description, points_cost, stock, status FROM reward_items WHERE item_id = ?');
+    $st->execute([$editId]);
+    $row = $st->fetch();
+    if (!$row) { flash_set('error', 'That item does not exist.'); redirect('admin/reward_items.php'); }
+    $form = $row;
+}
 
+$errors = [];
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_verify();
-    $action = post('action');
-    $itemId = (int) post('item_id');
-
-    try {
-        if ($action === 'save') {
-            $title = post('title');
-            $description = post('description');
-            $pointsCost = (int) post('points_cost');
-            $stock = (int) post('stock');
-            $status = post('status');
-            $titleLength = function_exists('mb_strlen') ? mb_strlen($title, 'UTF-8') : strlen($title);
-
-            if ($title === '' || $titleLength > 100 || $pointsCost < 1 || $stock < 0
-                || !in_array($status, ['active', 'inactive'], true)) {
-                throw new RuntimeException('Enter a title (up to 100 characters), positive points cost, valid stock and status.');
-            }
-
-            if ($itemId > 0) {
-                $pdo->prepare(
-                    'UPDATE reward_items
-                        SET title = ?, description = ?, points_cost = ?, stock = ?, status = ?
-                      WHERE item_id = ?'
-                )->execute([$title, $description, $pointsCost, $stock, $status, $itemId]);
-            } else {
-                $pdo->prepare(
-                    'INSERT INTO reward_items (title, description, points_cost, stock, status)
-                     VALUES (?, ?, ?, ?, ?)'
-                )->execute([$title, $description, $pointsCost, $stock, $status]);
-            }
-
-            flash_set('success', 'Reward item saved.');
-        } elseif ($action === 'delete') {
-            if ($itemId <= 0) {
-                throw new RuntimeException('Choose a valid reward item.');
-            }
-
-            $historyStatement = $pdo->prepare(
-                'SELECT COUNT(*) FROM reward_redemptions WHERE item_id = ?'
-            );
-            $historyStatement->execute([$itemId]);
-
-            if ((int) $historyStatement->fetchColumn() > 0) {
-                throw new RuntimeException('This item has redemption history. Set it inactive instead of deleting it.');
-            }
-
-            $pdo->prepare('DELETE FROM reward_items WHERE item_id = ?')->execute([$itemId]);
-            flash_set('success', 'Reward item deleted.');
-        } else {
-            throw new RuntimeException('Invalid reward item action.');
+    if (post('action') === 'delete') {
+        try {
+            $st = $pdo->prepare('DELETE FROM reward_items WHERE item_id = ?');
+            $st->execute([(int)post('item_id')]);
+            flash_set($st->rowCount() ? 'success' : 'error', $st->rowCount() ? 'Reward item deleted.' : 'That item does not exist.');
+        } catch (PDOException $ex) {
+            flash_set('error', 'This item was already redeemed, so it cannot be deleted. Set it to inactive instead.');
         }
-    } catch (Throwable $exception) {
-        flash_set(
-            'error',
-            $exception instanceof RuntimeException
-                ? $exception->getMessage()
-                : 'Could not save the reward item. Please check the information and try again.'
-        );
+        redirect('admin/reward_items.php');
     }
 
-    redirect('admin/reward_items.php');
+    $form = ['title' => post('title'), 'description' => post('description'), 'points_cost' => post('points_cost'), 'stock' => post('stock'),
+             'status' => post('status') === 'inactive' ? 'inactive' : 'active'];
+    $whole = fn(string $v, int $min): bool => ctype_digit($v) && (int)$v >= $min && (int)$v <= 1000000;
+    if (mb_strlen($form['title']) < 2 || mb_strlen($form['title']) > 100) $errors[] = 'Title must be between 2 and 100 characters.';
+    if (mb_strlen($form['description']) > 1000)                           $errors[] = 'Description can have at most 1000 characters.';
+    if (!$whole($form['points_cost'], 1))                                 $errors[] = 'Points cost must be a whole number of 1 or more.';
+    if (!$whole($form['stock'], 0))                                       $errors[] = 'Stock must be a whole number of 0 or more.';
+    if (!$errors) {
+        $values = [$form['title'], $form['description'] ?: null, (int)$form['points_cost'], (int)$form['stock'], $form['status']];
+        if ($editId > 0) {
+            $values[] = $editId;
+            $pdo->prepare('UPDATE reward_items SET title = ?, description = ?, points_cost = ?, stock = ?, status = ? WHERE item_id = ?')->execute($values);
+        } else {
+            $pdo->prepare('INSERT INTO reward_items (title, description, points_cost, stock, status) VALUES (?, ?, ?, ?, ?)')->execute($values);
+        }
+        flash_set('success', 'Reward item "' . $form['title'] . '" saved.');
+        redirect('admin/reward_items.php');
+    }
 }
 
-$editItem = null;
-if (isset($_GET['edit'])) {
-    $editStatement = $pdo->prepare('SELECT * FROM reward_items WHERE item_id = ?');
-    $editStatement->execute([(int) $_GET['edit']]);
-    $editItem = $editStatement->fetch();
-}
+$items = $pdo->query('SELECT i.*, (SELECT COUNT(*) FROM reward_redemptions d WHERE d.item_id = i.item_id) AS redeemed
+                      FROM reward_items i ORDER BY i.status, i.points_cost, i.title')->fetchAll();
 
-$items = $pdo->query('SELECT * FROM reward_items ORDER BY item_id DESC')->fetchAll();
 $pageTitle = 'Manage Reward Items';
-$extraCss = ['engage.css'];
-$extraJs = ['notifications.js'];
+$extraCss  = ['engage.css'];
 require_once __DIR__ . '/../includes/header.php';
 ?>
-<h1>Reward catalogue management</h1>
-<section class="engage-card">
-  <h2><?= $editItem ? 'Edit reward' : 'Add reward' ?></h2>
-  <form method="post">
-    <?= csrf_field() ?>
-    <input type="hidden" name="action" value="save">
-    <input type="hidden" name="item_id" value="<?= e($editItem['item_id'] ?? 0) ?>">
-    <label>
-      Title
-      <input name="title" maxlength="100" required value="<?= e($editItem['title'] ?? '') ?>">
-    </label>
-    <label>
-      Description
-      <textarea name="description" rows="3"><?= e($editItem['description'] ?? '') ?></textarea>
-    </label>
-    <div class="form-row">
-      <label>
-        Points cost
-        <input type="number" name="points_cost" min="1" required value="<?= e($editItem['points_cost'] ?? 50) ?>">
-      </label>
-      <label>
-        Stock
-        <input type="number" name="stock" min="0" required value="<?= e($editItem['stock'] ?? 0) ?>">
-      </label>
-      <label>
-        Status
-        <select name="status">
-          <option value="active" <?= ($editItem['status'] ?? 'active') === 'active' ? 'selected' : '' ?>>Active</option>
-          <option value="inactive" <?= ($editItem['status'] ?? '') === 'inactive' ? 'selected' : '' ?>>Inactive</option>
-        </select>
-      </label>
-    </div>
-    <button class="btn" type="submit">Save reward</button>
-    <?php if ($editItem): ?>
-      <a class="btn btn-secondary" href="<?= e(url('admin/reward_items.php')) ?>">Cancel</a>
-    <?php endif; ?>
-  </form>
-</section>
+<div class="page-head"><div><h1>Reward items</h1><p>Citizens see active items that are in stock.</p></div></div>
+<?php foreach ($errors as $err): ?><div class="alert alert-error"><?= e($err) ?></div><?php endforeach; ?>
 
-<h2>All reward items</h2>
-<div class="table-wrap">
+<form method="post" class="card" action="<?= e(url('admin/reward_items.php' . ($editId > 0 ? '?edit=' . $editId : ''))) ?>">
+  <h2><?= $editId > 0 ? 'Edit reward item' : 'Add a reward item' ?></h2>
+  <?= csrf_field() ?>
+  <input type="hidden" name="action" value="save">
+  <div class="form-cols">
+    <div><label for="title">Title</label><input id="title" name="title" type="text" maxlength="100" required value="<?= e($form['title']) ?>"></div>
+    <div><label for="status">Status</label>
+      <select id="status" name="status">
+        <option value="active">Active</option>
+        <option value="inactive"<?= $form['status'] === 'inactive' ? ' selected' : '' ?>>Inactive</option>
+      </select></div>
+    <div><label for="points_cost">Points cost</label><input id="points_cost" name="points_cost" type="number" min="1" max="1000000" required value="<?= e($form['points_cost']) ?>"></div>
+    <div><label for="stock">Stock</label><input id="stock" name="stock" type="number" min="0" max="1000000" required value="<?= e($form['stock']) ?>"></div>
+    <div class="full"><label for="description">Description</label><textarea id="description" name="description" maxlength="1000"><?= e($form['description']) ?></textarea></div>
+  </div>
+  <div class="form-foot">
+    <button class="btn" type="submit"><?= $editId > 0 ? 'Save changes' : 'Add item' ?></button>
+    <?php if ($editId > 0): ?><a class="btn btn-secondary" href="<?= e(url('admin/reward_items.php')) ?>">Cancel</a><?php endif; ?>
+  </div>
+</form>
+
+<div class="card table-wrap">
+<?php if (!$items): ?>
+  <div class="empty-state"><strong>No reward items yet</strong>Add the first one above.</div>
+<?php else: ?>
   <table>
-    <thead><tr><th>Item</th><th>Cost</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead>
+    <thead><tr><th>Reward</th><th class="num-col">Points</th><th class="num-col">Stock</th><th class="num-col">Redeemed</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>
-      <?php foreach ($items as $item): ?>
-        <tr>
-          <td><?= e($item['title']) ?></td>
-          <td><?= e($item['points_cost']) ?></td>
-          <td><?= e($item['stock']) ?></td>
-          <td><?= e($item['status']) ?></td>
-          <td>
-            <a href="<?= e(url('admin/reward_items.php?edit=' . $item['item_id'])) ?>">Edit</a>
-            <form class="inline-form" method="post" onsubmit="return confirm('Delete this reward item?')">
-              <?= csrf_field() ?>
-              <input type="hidden" name="action" value="delete">
-              <input type="hidden" name="item_id" value="<?= e($item['item_id']) ?>">
-              <button class="link-danger" type="submit">Delete</button>
-            </form>
-          </td>
-        </tr>
-      <?php endforeach; ?>
-      <?php if (!$items): ?>
-        <tr><td colspan="5">No reward items have been added.</td></tr>
-      <?php endif; ?>
+    <?php foreach ($items as $i): ?>
+      <tr>
+        <td><strong><?= e($i['title']) ?></strong><small><?= e($i['description']) ?></small></td>
+        <td class="num-col"><?= (int)$i['points_cost'] ?></td>
+        <td class="num-col"><?= (int)$i['stock'] ?></td>
+        <td class="num-col"><?= (int)$i['redeemed'] ?></td>
+        <td><?= status_badge($i['status']) ?></td>
+        <td><div class="row-actions">
+          <a class="btn btn-sm btn-secondary" href="<?= e(url('admin/reward_items.php?edit=' . (int)$i['item_id'])) ?>">Edit</a>
+          <form method="post" action="<?= e(url('admin/reward_items.php')) ?>">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="item_id" value="<?= (int)$i['item_id'] ?>">
+            <button class="btn btn-sm btn-danger" type="submit" data-confirm="Delete <?= e($i['title']) ?>?">Delete</button>
+          </form>
+        </div></td>
+      </tr>
+    <?php endforeach; ?>
     </tbody>
   </table>
+<?php endif; ?>
 </div>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

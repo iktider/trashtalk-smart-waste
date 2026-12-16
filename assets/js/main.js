@@ -11,7 +11,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
   // ---- 2. Flash messages disappear after 6 seconds ----
   setTimeout(function () {
-    document.querySelectorAll('.alert').forEach(function (a) { a.style.display = 'none'; });
+    document.querySelectorAll('.alert-flash').forEach(function (a) { a.style.display = 'none'; });
   }, 6000);
 
   // ---- 3. Mobile menu button ----
@@ -24,26 +24,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   }
 
-  // ---- 4. Dropdown groups (click works on touch screens, hover works on desktop) ----
-  var dropdowns = document.querySelectorAll('.dd');
-  function closeDropdowns(except) {
-    dropdowns.forEach(function (d) {
-      if (d !== except) { d.classList.remove('open'); d.querySelector('.dd-btn').setAttribute('aria-expanded', 'false'); }
-    });
-  }
-  dropdowns.forEach(function (d) {
-    var btn = d.querySelector('.dd-btn');
-    btn.addEventListener('click', function (ev) {
-      ev.stopPropagation();
-      var open = d.classList.toggle('open');
-      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      closeDropdowns(d);
-    });
-  });
-  document.addEventListener('click', function () { closeDropdowns(null); });
-  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closeDropdowns(null); });
-
-  // ---- 5. Show / hide button on every password field ----
+  // ---- 4. Show / hide button on every password field ----
   document.querySelectorAll('input[type="password"]').forEach(function (input) {
     var wrap = document.createElement('div');
     wrap.className = 'pw-wrap';
@@ -62,7 +43,7 @@ document.addEventListener('DOMContentLoaded', function () {
     wrap.appendChild(btn);
   });
 
-  // ---- 6. Stop double submits: the submit button is disabled once the form is really sent ----
+  // ---- 5. Stop double submits: the submit button is disabled once the form is really sent ----
   //         Add  data-no-lock  to a form that must not be locked.
   document.querySelectorAll('form').forEach(function (form) {
     if (form.hasAttribute('data-no-lock') || (form.method || '').toLowerCase() !== 'post') return;
