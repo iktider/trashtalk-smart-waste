@@ -1,41 +1,34 @@
 <?php
 // OWNER: Member 3
+// PURPOSE: A citizen picks an area and sees its pickup schedule (day, time, waste type).
+// TABLES: trashtalk_engage.collection_schedules (area_id, waste_type_id, day_of_week, pickup_time),
+//         trashtalk_main.areas, trashtalk_main.waste_types
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../includes/functions.php';
 require_once __DIR__ . '/../includes/auth.php';
 
 require_login(ROLE_USER);
-$extraCss = ['dispatch.css'];
+$extraCss  = ['dispatch.css'];
+$pageTitle = 'Collection Schedule';
 $pdo = db_main();
 
-$tblCheck = $pdo->query("SHOW TABLES LIKE 'collection_schedules'")->fetchColumn();
-$schedTable = $tblCheck ? 'collection_schedules' : 'schedules';
+// Citizens have no saved area, so the area always comes from the dropdown (0 = all areas).
+$selectedArea = (int)get('area_id');
 
-// Find logged-in citizen's default area_id
-$uSt = $pdo->prepare("SELECT area_id FROM users WHERE user_id = ? LIMIT 1");
-$uSt->execute([(int)current_id()]);
-$userAreaId = (int)$uSt->fetchColumn();
+$areas = $pdo->query('SELECT area_id, area_name FROM areas ORDER BY area_name ASC')->fetchAll();
 
-$selectedArea = isset($_GET['area_id']) ? (int)$_GET['area_id'] : $userAreaId;
-
-$areas = $pdo->query("SELECT area_id, area_name FROM areas ORDER BY area_name ASC")->fetchAll();
-
-$sql = "
-    SELECT s.schedule_id, s.day_of_week, s.start_time, s.end_time,
-           a.area_name, wt.type_name, c.name AS collector_name
-    FROM {$schedTable} s
-    LEFT JOIN areas a ON s.area_id = a.area_id
-    LEFT JOIN waste_types wt ON s.type_id = wt.type_id
-    LEFT JOIN collectors c ON s.collector_id = c.collector_id
-    WHERE s.status = 'active'
-";
+$sql = 'SELECT s.schedule_id, s.day_of_week, s.pickup_time, a.area_name, wt.type_name
+          FROM trashtalk_engage.collection_schedules s
+          JOIN areas a        ON a.area_id  = s.area_id
+          JOIN waste_types wt ON wt.type_id = s.waste_type_id';
 $params = [];
 if ($selectedArea > 0) {
-    $sql .= " AND s.area_id = ?";
+    $sql .= ' WHERE s.area_id = ?';
     $params[] = $selectedArea;
 }
-$sql .= " ORDER BY FIELD(s.day_of_week, 'Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'), s.start_time ASC";
+$sql .= " ORDER BY FIELD(s.day_of_week, 'Saturday','Sunday','Monday','Tuesday','Wednesday','Thursday','Friday'),
+                   s.pickup_time ASC, a.area_name ASC";
 
 $st = $pdo->prepare($sql);
 $st->execute($params);
@@ -48,7 +41,7 @@ require_once __DIR__ . '/../includes/header.php';
         <h2>Waste Collection Schedule</h2>
     </div>
 
-    <form method="GET" class="inline-form" style="margin-bottom: 16px;">
+    <form method="get" class="inline-form" style="margin-bottom: 16px;">
         <label for="area_id"><strong>Filter by Area:</strong></label>
         <select name="area_id" id="area_id" onchange="this.form.submit()">
             <option value="0" <?= $selectedArea === 0 ? 'selected' : '' ?>>All Areas</option>
@@ -65,23 +58,21 @@ require_once __DIR__ . '/../includes/header.php';
         <thead>
             <tr>
                 <th>Day</th>
-                <th>Collection Time</th>
+                <th>Pickup Time</th>
                 <th>Area</th>
                 <th>Waste Type</th>
-                <th>Assigned Collector</th>
             </tr>
         </thead>
         <tbody>
         <?php if (empty($schedules)): ?>
-            <tr><td colspan="5">No active collection schedules available for this area.</td></tr>
+            <tr><td colspan="4">No collection schedules available for this area yet.</td></tr>
         <?php else: ?>
             <?php foreach ($schedules as $s): ?>
                 <tr>
                     <td><strong><?= e((string)$s['day_of_week']) ?></strong></td>
-                    <td><?= e(date('h:i A', strtotime((string)$s['start_time']))) ?> – <?= e(date('h:i A', strtotime((string)$s['end_time']))) ?></td>
+                    <td><?= e(date('h:i A', strtotime((string)$s['pickup_time']))) ?></td>
                     <td><?= e((string)$s['area_name']) ?></td>
                     <td><?= e((string)$s['type_name']) ?></td>
-                    <td><?= e((string)($s['collector_name'] ?? 'Area Team')) ?></td>
                 </tr>
             <?php endforeach; ?>
         <?php endif; ?>
