@@ -3,162 +3,113 @@
  * FILE    : admin/badges.php
  * OWNER   : Member 4
  * WHO     : Administrator (logged in)
- * KIND    : page and POST action
- * PURPOSE : Manage badge definitions and see how many citizens earned each badge.
- * TABLES  : trashtalk_engage.badges, user_badges
- * USES    : auth.php, database.php, functions.php
- * TODO    :
- *   1. List badge definitions and earned counts.
- *   2. Add and edit badge name, criteria and points threshold.
- *   3. Delete only badges that have not been earned.
- *   4. A zero points threshold identifies an event-attendance badge.
+ * KIND    : page
+ * PURPOSE : Admin manages badge definitions.   ?edit=ID loads one badge into the form.
+ * TABLES  : badges (+ read-only: user_badges)
+ * USES    : rewards_helper.php EVENT_BADGE
+ * STATUS  : DONE (Member 4)
+ * The "Event Volunteer" badge is given by its name after a clean-up event, so it keeps its name and stays.
  */
 require_once __DIR__ . '/../includes/auth.php';
 require_login(ROLE_ADMIN);
+require_once __DIR__ . '/../includes/rewards_helper.php';
 
-$pdo = db_engage();
+$pdo    = db_engage();
+$editId = (int)get('edit');
+$form   = ['badge_name' => '', 'criteria' => '', 'points_required' => ''];
+if ($editId > 0) {
+    $st = $pdo->prepare('SELECT badge_name, criteria, points_required FROM badges WHERE badge_id = ?');
+    $st->execute([$editId]);
+    $row = $st->fetch();
+    if (!$row) { flash_set('error', 'That badge does not exist.'); redirect('admin/badges.php'); }
+    $form = $row;
+}
+$isEventBadge = $editId > 0 && $form['badge_name'] === EVENT_BADGE;
 
+$errors = [];
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_verify();
-    $badgeId = (int) post('badge_id');
-    $action = post('action');
-
-    try {
-        if ($action === 'save') {
-            $name = post('badge_name');
-            $criteria = post('criteria');
-            $pointsRequired = (int) post('points_required');
-            $nameLength = function_exists('mb_strlen') ? mb_strlen($name, 'UTF-8') : strlen($name);
-
-            if ($name === '' || $nameLength > 50 || $pointsRequired < 0) {
-                throw new RuntimeException('Enter a badge name (up to 50 characters) and a non-negative points threshold.');
-            }
-
-            if ($badgeId > 0) {
-                $pdo->prepare(
-                    'UPDATE badges SET badge_name = ?, criteria = ?, points_required = ? WHERE badge_id = ?'
-                )->execute([$name, $criteria, $pointsRequired, $badgeId]);
-            } else {
-                $pdo->prepare(
-                    'INSERT INTO badges (badge_name, criteria, points_required) VALUES (?, ?, ?)'
-                )->execute([$name, $criteria, $pointsRequired]);
-            }
-
-            flash_set('success', 'Badge saved.');
-        } elseif ($action === 'delete') {
-            if ($badgeId <= 0) {
-                throw new RuntimeException('Choose a valid badge.');
-            }
-
-            $pdo->beginTransaction();
-            $badgeStatement = $pdo->prepare('SELECT badge_id FROM badges WHERE badge_id = ? FOR UPDATE');
-            $badgeStatement->execute([$badgeId]);
-            if (!$badgeStatement->fetchColumn()) {
-                throw new RuntimeException('Badge not found.');
-            }
-
-            $earnedStatement = $pdo->prepare('SELECT COUNT(*) FROM user_badges WHERE badge_id = ?');
-            $earnedStatement->execute([$badgeId]);
-
-            if ((int) $earnedStatement->fetchColumn() > 0) {
-                throw new RuntimeException('This badge has already been earned. Edit its details instead of deleting it.');
-            }
-
-            $pdo->prepare('DELETE FROM badges WHERE badge_id = ?')->execute([$badgeId]);
-            $pdo->commit();
-            flash_set('success', 'Badge deleted.');
-        } else {
-            throw new RuntimeException('Invalid badge action.');
-        }
-    } catch (Throwable $exception) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        flash_set(
-            'error',
-            $exception instanceof RuntimeException
-                ? $exception->getMessage()
-                : 'Could not save the badge. Check that its name is unique.'
-        );
+    if (post('action') === 'delete') {
+        $st = $pdo->prepare('DELETE FROM badges WHERE badge_id = ? AND badge_name <> ?');
+        $st->execute([(int)post('badge_id'), EVENT_BADGE]);
+        flash_set($st->rowCount() ? 'success' : 'error', $st->rowCount() ? 'Badge deleted.' : 'This badge cannot be deleted.');
+        redirect('admin/badges.php');
     }
 
-    redirect('admin/badges.php');
+    $form = ['badge_name' => $isEventBadge ? EVENT_BADGE : post('badge_name'), 'criteria' => post('criteria'), 'points_required' => $isEventBadge ? '0' : post('points_required')];
+    if (mb_strlen($form['badge_name']) < 2 || mb_strlen($form['badge_name']) > 50) $errors[] = 'Badge name must be between 2 and 50 characters.';
+    if (mb_strlen($form['criteria']) > 255)                                        $errors[] = 'Criteria can have at most 255 characters.';
+    if (!$isEventBadge && (!ctype_digit($form['points_required']) || (int)$form['points_required'] < 1 || (int)$form['points_required'] > 1000000)) {
+        $errors[] = 'Points required must be a whole number of 1 or more.';
+    }
+    if (!$errors) {
+        $values = [$form['badge_name'], $form['criteria'] ?: null, (int)$form['points_required']];
+        try {
+            if ($editId > 0) {
+                $values[] = $editId;
+                $pdo->prepare('UPDATE badges SET badge_name = ?, criteria = ?, points_required = ? WHERE badge_id = ?')->execute($values);
+            } else {
+                $pdo->prepare('INSERT INTO badges (badge_name, criteria, points_required) VALUES (?, ?, ?)')->execute($values);
+            }
+            flash_set('success', 'Badge "' . $form['badge_name'] . '" saved.');
+            redirect('admin/badges.php');
+        } catch (PDOException $ex) {
+            $errors[] = $ex->getCode() === '23000' ? 'A badge with this name already exists.' : 'Could not save the badge. Please try again.';
+        }
+    }
 }
 
-$editBadge = null;
-if (isset($_GET['edit'])) {
-    $editStatement = $pdo->prepare('SELECT * FROM badges WHERE badge_id = ?');
-    $editStatement->execute([(int) $_GET['edit']]);
-    $editBadge = $editStatement->fetch();
-}
-
-$badges = $pdo->query(
-    'SELECT b.*, COUNT(ub.user_id) AS earned_count
-       FROM badges b
-       LEFT JOIN user_badges ub ON ub.badge_id = b.badge_id
-      GROUP BY b.badge_id
-      ORDER BY b.points_required, b.badge_name'
-)->fetchAll();
+$badges = $pdo->query('SELECT b.*, (SELECT COUNT(*) FROM user_badges ub WHERE ub.badge_id = b.badge_id) AS earned
+                       FROM badges b ORDER BY b.points_required = 0, b.points_required, b.badge_name')->fetchAll();
 
 $pageTitle = 'Manage Badges';
-$extraCss = ['engage.css'];
-$extraJs = ['notifications.js'];
+$extraCss  = ['engage.css'];
 require_once __DIR__ . '/../includes/header.php';
 ?>
-<h1>Badge definitions</h1>
-<section class="engage-card">
-  <h2><?= $editBadge ? 'Edit badge' : 'Add badge' ?></h2>
-  <form method="post">
-    <?= csrf_field() ?>
-    <input type="hidden" name="action" value="save">
-    <input type="hidden" name="badge_id" value="<?= e($editBadge['badge_id'] ?? 0) ?>">
-    <label>
-      Badge name
-      <input name="badge_name" maxlength="50" required value="<?= e($editBadge['badge_name'] ?? '') ?>">
-    </label>
-    <label>
-      Criteria
-      <input name="criteria" maxlength="255" value="<?= e($editBadge['criteria'] ?? '') ?>">
-    </label>
-    <label>
-      Points required
-      <input type="number" min="0" name="points_required" required value="<?= e($editBadge['points_required'] ?? 0) ?>">
-      <small>Use 0 for an event-attendance badge; it is awarded when an administrator confirms attendance.</small>
-    </label>
-    <button class="btn" type="submit">Save badge</button>
-    <?php if ($editBadge): ?>
-      <a class="btn btn-secondary" href="<?= e(url('admin/badges.php')) ?>">Cancel</a>
-    <?php endif; ?>
-  </form>
-</section>
+<div class="page-head"><div><h1>Badges</h1><p>Citizens get a badge the next time they earn points and reach its number.</p></div></div>
+<?php foreach ($errors as $err): ?><div class="alert alert-error"><?= e($err) ?></div><?php endforeach; ?>
 
-<div class="table-wrap">
+<form method="post" class="card" action="<?= e(url('admin/badges.php' . ($editId > 0 ? '?edit=' . $editId : ''))) ?>">
+  <h2><?= $editId > 0 ? 'Edit badge' : 'Add a badge' ?></h2>
+  <?= csrf_field() ?>
+  <input type="hidden" name="action" value="save">
+  <div class="form-inline">
+    <div><label for="badge_name">Name</label><input id="badge_name" name="badge_name" type="text" maxlength="50" required value="<?= e($form['badge_name']) ?>"<?= $isEventBadge ? ' disabled' : '' ?>></div>
+    <div class="grow"><label for="criteria">Criteria</label><input id="criteria" name="criteria" type="text" maxlength="255" value="<?= e($form['criteria']) ?>" placeholder="Reach 250 points"></div>
+    <div><label for="points_required">Points required</label><input id="points_required" name="points_required" type="number" min="1" max="1000000" required value="<?= e($form['points_required']) ?>"<?= $isEventBadge ? ' disabled' : '' ?>></div>
+    <button class="btn" type="submit"><?= $editId > 0 ? 'Save changes' : 'Add badge' ?></button>
+    <?php if ($editId > 0): ?><a class="btn btn-secondary" href="<?= e(url('admin/badges.php')) ?>">Cancel</a><?php endif; ?>
+  </div>
+</form>
+
+<div class="card table-wrap">
+<?php if (!$badges): ?>
+  <div class="empty-state"><strong>No badges yet</strong>Add the first one above.</div>
+<?php else: ?>
   <table>
-    <thead>
-      <tr><th>Badge</th><th>Criteria</th><th>Points</th><th>Earned by</th><th>Actions</th></tr>
-    </thead>
+    <thead><tr><th>Badge</th><th>Criteria</th><th class="num-col">Points required</th><th class="num-col">Earned by</th><th>Actions</th></tr></thead>
     <tbody>
-      <?php foreach ($badges as $badge): ?>
-        <tr>
-          <td><?= e($badge['badge_name']) ?></td>
-          <td><?= e($badge['criteria']) ?></td>
-          <td><?= e($badge['points_required']) ?></td>
-          <td><?= e($badge['earned_count']) ?></td>
-          <td>
-            <a href="<?= e(url('admin/badges.php?edit=' . $badge['badge_id'])) ?>">Edit</a>
-            <form class="inline-form" method="post" onsubmit="return confirm('Delete this badge?')">
-              <?= csrf_field() ?>
-              <input type="hidden" name="action" value="delete">
-              <input type="hidden" name="badge_id" value="<?= e($badge['badge_id']) ?>">
-              <button class="link-danger" type="submit">Delete</button>
-            </form>
-          </td>
-        </tr>
-      <?php endforeach; ?>
-      <?php if (!$badges): ?>
-        <tr><td colspan="5">No badges have been configured.</td></tr>
-      <?php endif; ?>
+    <?php foreach ($badges as $b): $byEvent = $b['badge_name'] === EVENT_BADGE; ?>
+      <tr>
+        <td><strong><?= e($b['badge_name']) ?></strong></td>
+        <td><?= e($b['criteria'] ?: '-') ?></td>
+        <td class="num-col"><?= $byEvent ? 'By event' : (int)$b['points_required'] ?></td>
+        <td class="num-col"><?= (int)$b['earned'] ?></td>
+        <td><div class="row-actions">
+          <a class="btn btn-sm btn-secondary" href="<?= e(url('admin/badges.php?edit=' . (int)$b['badge_id'])) ?>">Edit</a>
+          <?php if (!$byEvent): ?>
+          <form method="post" action="<?= e(url('admin/badges.php')) ?>">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="delete">
+            <input type="hidden" name="badge_id" value="<?= (int)$b['badge_id'] ?>">
+            <button class="btn btn-sm btn-danger" type="submit" data-confirm="Delete the badge <?= e($b['badge_name']) ?>? <?= (int)$b['earned'] ?> citizen(s) will lose it.">Delete</button>
+          </form>
+          <?php endif; ?>
+        </div></td>
+      </tr>
+    <?php endforeach; ?>
     </tbody>
   </table>
+<?php endif; ?>
 </div>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

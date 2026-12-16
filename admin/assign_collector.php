@@ -1,108 +1,116 @@
 <?php
-// OWNER: Member 3
-require_once __DIR__ . '/../config/config.php';
-require_once __DIR__ . '/../config/database.php';
-require_once __DIR__ . '/../includes/functions.php';
+/**
+ * FILE    : admin/assign_collector.php
+ * OWNER   : Member 3
+ * WHO     : Administrator (logged in)
+ * KIND    : page
+ * PURPOSE : Admin manually assigns or reassigns a collector.   ?id=report_id
+ * TABLES  : waste_reports, collectors, collector_waste_types, collector_dispatch
+ * USES    : dispatch_helper.php
+ * STATUS  : DONE (Member 3)
+ */
 require_once __DIR__ . '/../includes/auth.php';
+require_login(ROLE_ADMIN);
 require_once __DIR__ . '/../includes/dispatch_helper.php';
 
-require_login(ROLE_ADMIN);
-$extraCss = ['dispatch.css'];
 $pdo = db_main();
+$id  = (int)get('id');
+$st  = $pdo->prepare('SELECT r.report_id, r.location, r.status, r.type_id, r.area_id, r.collector_id, a.area_name, t.type_name, c.name AS collector_name
+                      FROM waste_reports r
+                      JOIN areas a ON a.area_id = r.area_id
+                      JOIN waste_types t ON t.type_id = r.type_id
+                      LEFT JOIN collectors c ON c.collector_id = r.collector_id
+                      WHERE r.report_id = ?');
+$st->execute([$id]);
+$report = $st->fetch();
+if (!$report) { flash_set('error', 'Report not found.'); redirect('admin/reports.php'); }
+if (in_array($report['status'], ['Completed', 'Rejected'], true)) {
+    flash_set('error', 'A ' . strtolower($report['status']) . ' report cannot be assigned.');
+    redirect('admin/report_view.php?id=' . $id);
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_verify();
-    $reportId = (int)($_POST['report_id'] ?? 0);
-    $mode = ($_POST['mode'] ?? 'manual') === 'auto' ? 'auto' : 'manual';
-    $collectorId = (int)($_POST['collector_id'] ?? 0);
-
-    if ($reportId <= 0) {
-        flash_set('error', 'Invalid report selected.');
-    } elseif ($mode === 'manual' && $collectorId <= 0) {
-        flash_set('error', 'Please select a collector for manual assignment.');
-    } else {
-        $ok = dispatch_report(
-            $reportId,
-            $mode,
-            $mode === 'manual' ? $collectorId : null,
-            current_id()
-        );
-        flash_set(
-            $ok ? 'success' : 'error',
-            $ok
-                ? "Report #{$reportId} dispatched successfully."
-                : "No matching available collector found for Report #{$reportId}."
-        );
+    try {
+        $done = dispatch_report($id, 'manual', (int)post('collector_id'), current_id());
+        flash_set($done ? 'success' : 'error', $done ? "Report #$id was assigned." : 'This collector cannot take the report. Choose another one.');
+    } catch (Throwable $ex) {
+        error_log('Assign: ' . $ex->getMessage());
+        $done = false;
+        flash_set('error', 'Could not assign the report. Please try again.');
     }
-    header('Location: assign_collector.php');
-    exit;
+    redirect($done ? 'admin/report_view.php?id=' . $id : 'admin/assign_collector.php?id=' . $id);
 }
 
-$reports = $pdo->query("
-    SELECT r.report_id, r.location, r.status, r.created_at,
-           a.area_name, wt.type_name, c.name AS collector_name
-    FROM waste_reports r
-    LEFT JOIN areas a ON r.area_id = a.area_id
-    LEFT JOIN waste_types wt ON r.type_id = wt.type_id
-    LEFT JOIN collectors c ON r.collector_id = c.collector_id
-    WHERE r.status IN ('Pending', 'Assigned', 'In Progress')
-    ORDER BY FIELD(r.status, 'Pending', 'Assigned', 'In Progress'), r.created_at DESC
-")->fetchAll();
+$st = $pdo->prepare(
+    "SELECT x.* FROM (
+        SELECT c.collector_id, c.name, c.phone, c.vehicle_type, c.availability, a.area_name,
+               (c.area_id = ?) AS area_ok,
+               EXISTS (SELECT 1 FROM collector_waste_types w WHERE w.collector_id = c.collector_id AND w.type_id = ?) AS type_ok,
+               (SELECT COUNT(*) FROM collector_dispatch d
+                 WHERE d.collector_id = c.collector_id AND d.dispatch_status IN ('Assigned', 'In Progress')) AS open_tasks
+        FROM collectors c JOIN areas a ON a.area_id = c.area_id
+        WHERE c.status = 'active') x
+     ORDER BY (x.area_ok AND x.type_ok) DESC, x.type_ok DESC, x.area_ok DESC, (x.availability = 'available') DESC, x.open_tasks, x.name"
+);
+$st->execute([$report['area_id'], $report['type_id']]);
+$groups = ['Match this area and waste type' => [], 'All other collectors' => []];
+foreach ($st->fetchAll() as $c) {
+    $groups[$c['area_ok'] && $c['type_ok'] ? 'Match this area and waste type' : 'All other collectors'][] = $c;
+}
 
-$collectors = $pdo->query("
-    SELECT c.collector_id, c.name, c.availability, a.area_name
-    FROM collectors c
-    LEFT JOIN areas a ON c.area_id = a.area_id
-    WHERE c.status = 'active'
-    ORDER BY a.area_name ASC, c.name ASC
-")->fetchAll();
-
+$pageTitle = 'Assign Collector';
+$extraCss  = ['dispatch.css'];
 require_once __DIR__ . '/../includes/header.php';
 ?>
-<div class="container dispatch-wrap">
-    <h2>Assign / Reassign Collector</h2>
-    <table class="data-table">
-        <thead>
-            <tr>
-                <th>Report</th>
-                <th>Area &amp; Waste Type</th>
-                <th>Location</th>
-                <th>Status</th>
-                <th>Current Collector</th>
-                <th>Assign / Reassign</th>
-            </tr>
-        </thead>
-        <tbody>
-        <?php if (empty($reports)): ?>
-            <tr><td colspan="6">No open reports waiting for assignment.</td></tr>
-        <?php else: ?>
-            <?php foreach ($reports as $r): ?>
-                <tr>
-                    <td>#<?= e((string)$r['report_id']) ?></td>
-                    <td><?= e((string)$r['area_name']) ?> — <strong><?= e((string)$r['type_name']) ?></strong></td>
-                    <td><?= e((string)$r['location']) ?></td>
-                    <td><?= e((string)$r['status']) ?></td>
-                    <td><?= e((string)($r['collector_name'] ?? 'Unassigned')) ?></td>
-                    <td>
-                        <form method="POST" class="inline-form">
-                            <?= csrf_field() ?>
-                            <input type="hidden" name="report_id" value="<?= (int)$r['report_id'] ?>">
-                            <select name="collector_id">
-                                <option value="">-- Select Collector --</option>
-                                <?php foreach ($collectors as $c): ?>
-                                    <option value="<?= (int)$c['collector_id'] ?>">
-                                        <?= e((string)$c['name']) ?> (<?= e((string)$c['area_name']) ?> - <?= e((string)$c['availability']) ?>)
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
-                            <button type="submit" name="mode" value="manual" class="btn btn-sm btn-primary">Assign</button>
-                            <button type="submit" name="mode" value="auto" class="btn btn-sm">Auto</button>
-                        </form>
-                    </td>
-                </tr>
-            <?php endforeach; ?>
-        <?php endif; ?>
-        </tbody>
-    </table>
+<div class="page-head">
+  <div>
+    <h1><?= $report['collector_name'] ? 'Reassign' : 'Assign' ?> report #<?= (int)$id ?></h1>
+    <p><?= e($report['location']) ?></p>
+  </div>
+  <a class="btn btn-secondary" href="<?= e(url('admin/report_view.php?id=' . $id)) ?>">Back to the report</a>
 </div>
+
+<div class="kv">
+  <div><small>Waste type</small><?= waste_mark($report['type_name']) ?></div>
+  <div><small>Area</small><?= e($report['area_name']) ?></div>
+  <div><small>Status</small><?= status_badge($report['status']) ?></div>
+  <div><small>Collector now</small><?= e($report['collector_name'] ?? 'Nobody yet') ?></div>
+</div>
+
+<?php foreach ($groups as $title => $list): ?>
+  <div class="section-head"><h2><?= e($title) ?></h2></div>
+  <div class="card table-wrap">
+  <?php if (!$list): ?>
+    <div class="empty-state">No collector in this group.</div>
+  <?php else: ?>
+    <table>
+      <thead><tr><th>Collector</th><th>Area</th><th>Handles <?= e($report['type_name']) ?></th><th>Vehicle</th><th>Availability</th><th class="num-col">Open tasks</th><th></th></tr></thead>
+      <tbody>
+      <?php foreach ($list as $c): ?>
+        <tr>
+          <td><strong><?= e($c['name']) ?></strong><small><?= e($c['phone']) ?></small></td>
+          <td><?= e($c['area_name']) ?></td>
+          <td><?= $c['type_ok'] ? 'Yes' : 'No' ?></td>
+          <td><?= e($c['vehicle_type'] ?: '-') ?></td>
+          <td><?= status_badge(str_replace('_', ' ', $c['availability'])) ?></td>
+          <td class="num-col"><?= (int)$c['open_tasks'] ?></td>
+          <td class="text-right">
+            <?php if ((int)$c['collector_id'] === (int)$report['collector_id']): ?>
+              <span class="muted">Has it now</span>
+            <?php else: ?>
+              <form method="post" action="<?= e(url('admin/assign_collector.php?id=' . $id)) ?>">
+                <?= csrf_field() ?>
+                <input type="hidden" name="collector_id" value="<?= (int)$c['collector_id'] ?>">
+                <button class="btn btn-sm" type="submit">Assign</button>
+              </form>
+            <?php endif; ?>
+          </td>
+        </tr>
+      <?php endforeach; ?>
+      </tbody>
+    </table>
+  <?php endif; ?>
+  </div>
+<?php endforeach; ?>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

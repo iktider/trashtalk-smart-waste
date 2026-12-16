@@ -1,91 +1,117 @@
 <?php
 /**
  * includes/navbar.php  -  ROLE-BASED MENU (owner: Member 1)
- * NOTE: this file uses the private names $navRole, $navMenus and $navCurrent so it never overwrites
- *       a variable of the page that includes it.
+ * Logged in  -> a sidebar (on a phone: a top bar with a menu button).
+ * Logged out -> a top bar with Home, Login and Register.
  *
- * HOW TO ADD A LINK (tell Member 1 or edit only your own lines):
- *   'Label' => 'folder/page.php'                      one link
- *   'Group' => ['Label' => 'folder/page.php', ...]    a dropdown group (the admin menu uses these)
+ * RULE: every variable in this file starts with "nav" (or lives inside a function) so it can never
+ *       overwrite a variable of the page that includes it (a loop variable called $p once crashed the users page).
+ *
+ * HOW TO ADD A LINK:
+ *   'Label' => ['folder/page.php', 'icon']                     one link (icon names: icon() in functions.php)
+ *   'Group' => ['Label' => ['folder/page.php', 'icon'], ...]   a titled group (the admin menu uses these)
  * The link of the page you are on is highlighted automatically.
  */
+require_once __DIR__ . '/notification_helper.php';
+
 $navMenus = [
     ROLE_USER => [
-        'Dashboard'      => 'citizen/dashboard.php',        // M2
-        'Report Waste'   => 'citizen/report_new.php',       // M2
-        'My Reports'     => 'citizen/report_list.php',      // M2
-        'Schedule'       => 'citizen/schedule.php',         // M3
-        'Events'         => 'citizen/events.php',           // M4
-        'Rewards'        => 'citizen/rewards.php',          // M4
-        'Leaderboard'    => 'citizen/leaderboard.php',      // M4
-        'Recycling Tips' => 'citizen/recycling_tips.php',   // M1
-        'My Profile'     => 'citizen/profile.php',          // M1
+        'Dashboard'      => ['citizen/dashboard.php', 'home'],          // M2
+        'Report waste'   => ['citizen/report_new.php', 'plus'],         // M2
+        'My reports'     => ['citizen/report_list.php', 'list'],        // M2
+        'Schedule'       => ['citizen/schedule.php', 'calendar'],       // M3
+        'Events'         => ['citizen/events.php', 'people'],           // M4
+        'Rewards'        => ['citizen/rewards.php', 'gift'],            // M4
+        'Leaderboard'    => ['citizen/leaderboard.php', 'rank'],        // M4
+        'Recycling tips' => ['citizen/recycling_tips.php', 'leaf'],     // M1
+        'My profile'     => ['citizen/profile.php', 'user'],            // M1
     ],
     ROLE_ADMIN => [
-        'Dashboard'      => 'admin/dashboard.php',          // M3
+        'Dashboard'      => ['admin/dashboard.php', 'home'],            // M3
         'Operations'     => [
-            'Reports'        => 'admin/reports.php',        // M2
-            'Collectors'     => 'admin/collectors.php',     // M3
-            'Schedules'      => 'admin/schedules.php',      // M3
-            'Analytics'      => 'admin/analytics.php',      // M3
-            'Feedback'       => 'admin/feedback.php',       // M2
-        ],
-        'Manage'         => [
-            'Users'          => 'admin/users.php',          // M1
-            'Areas'          => 'admin/areas.php',          // M1
-            'Waste Types'    => 'admin/waste_types.php',    // M1
-            'Recycling Tips' => 'admin/recycling_tips.php', // M1
+            'Reports'        => ['admin/reports.php', 'list'],          // M2
+            'Collectors'     => ['admin/collectors.php', 'truck'],      // M3
+            'Dispatch log'   => ['admin/dispatch_log.php', 'route'],    // M3
+            'Schedules'      => ['admin/schedules.php', 'calendar'],    // M3
+            'Analytics'      => ['admin/analytics.php', 'chart'],       // M3
+            'Feedback'       => ['admin/feedback.php', 'star'],         // M2
         ],
         'Community'      => [
-            'Events'         => 'admin/events.php',         // M4
-            'Reward Items'   => 'admin/reward_items.php',   // M4
-            'Redemptions'    => 'admin/redemptions.php',    // M4
-            'Badges'         => 'admin/badges.php',         // M4
+            'Events'         => ['admin/events.php', 'people'],         // M4
+            'Reward items'   => ['admin/reward_items.php', 'gift'],     // M4
+            'Redemptions'    => ['admin/redemptions.php', 'inbox'],     // M4
+            'Badges'         => ['admin/badges.php', 'badge'],          // M4
+        ],
+        'Manage'         => [
+            'Users'          => ['admin/users.php', 'user'],            // M1
+            'Areas'          => ['admin/areas.php', 'map'],             // M1
+            'Waste types'    => ['admin/waste_types.php', 'bin'],       // M1
+            'Recycling tips' => ['admin/recycling_tips.php', 'leaf'],   // M1
         ],
     ],
     ROLE_COLLECTOR => [
-        'My Tasks'       => 'collector/dashboard.php',      // M3
-        'Profile'        => 'collector/profile.php',        // M3
+        'My tasks'       => ['collector/dashboard.php', 'truck'],       // M3
+        'Profile'        => ['collector/profile.php', 'user'],          // M3
     ],
 ];
-$navRole    = current_role();
-$navCurrent = (string)($_SERVER['SCRIPT_NAME'] ?? '');
+// A page without a link of its own highlights its parent in the menu.
+$navParents = [
+    'citizen/report_view.php'    => 'citizen/report_list.php',
+    'collector/task_view.php'    => 'collector/dashboard.php',
+    'admin/report_view.php'      => 'admin/reports.php',
+    'admin/assign_collector.php' => 'admin/reports.php',
+    'admin/collector_form.php'   => 'admin/collectors.php',
+    'admin/event_form.php'       => 'admin/events.php',
+    'admin/event_attendance.php' => 'admin/events.php',
+];
+$navRole       = current_role();
+$navCurrent    = substr((string)($_SERVER['SCRIPT_NAME'] ?? ''), strlen(BASE_URL) + 1);
+$navCurrent    = $navParents[$navCurrent] ?? $navCurrent;
+$navUnread     = $navRole ? unread_count(current_id(), $navRole) : 0;
+$navRoleLabels = [ROLE_USER => 'Citizen', ROLE_ADMIN => 'Administrator', ROLE_COLLECTOR => 'Collector'];
 
-$navIsActive = fn(string $path): bool => $navCurrent === BASE_URL . '/' . $path;
-$navLink = function (string $label, string $path) use ($navIsActive): string {
-    return '<a href="' . e(url($path)) . '"' . ($navIsActive($path) ? ' class="active" aria-current="page"' : '') . '>' . e($label) . '</a>';
+$navLink = function (string $label, array $target) use ($navCurrent): string {
+    $on = $navCurrent === $target[0];
+    return '<a href="' . e(url($target[0])) . '"' . ($on ? ' class="active" aria-current="page"' : '') . '>'
+         . icon($target[1]) . '<span>' . e($label) . '</span></a>';
 };
-// RULE: every variable in this file starts with "nav" (or lives inside a function) so it can never
-// overwrite a variable of the page that includes it (a loop variable called $p once crashed the users page).
 ?>
-<header class="site-header">
-  <div class="container nav-wrap">
-    <a class="brand" href="<?= e(url($navRole ? dashboard_path($navRole) : 'index.php')) ?>">TrashTalk</a>
-    <button class="nav-toggle" type="button" aria-label="Open the menu" aria-expanded="false" aria-controls="main-menu">&#9776;</button>
-    <nav class="menu" id="main-menu">
-      <?php if ($navRole && isset($navMenus[$navRole])): ?>
-        <?php foreach ($navMenus[$navRole] as $navLabel => $navTarget): ?>
-          <?php if (is_array($navTarget)): $navGroupActive = false; foreach ($navTarget as $navSubPath) { $navGroupActive = $navGroupActive || $navIsActive($navSubPath); } ?>
-            <div class="dd<?= $navGroupActive ? ' active' : '' ?>">
-              <button class="dd-btn" type="button" aria-expanded="false"><?= e($navLabel) ?> &#9662;</button>
-              <div class="dd-menu">
-                <?php foreach ($navTarget as $navSubLabel => $navSubPath): ?><?= $navLink($navSubLabel, $navSubPath) ?><?php endforeach; ?>
-              </div>
-            </div>
-          <?php else: ?>
-            <?= $navLink($navLabel, $navTarget) ?>
-          <?php endif; ?>
-        <?php endforeach; ?>
-        <a class="notif-link<?= $navIsActive('notifications.php') ? ' active' : '' ?>" href="<?= e(url('notifications.php')) ?>">
-          Notifications <span id="notif-count" class="notif-count" hidden>0</span>
-        </a>
-        <span class="who"><?= e(current_name()) ?></span>
-        <a class="btn btn-small" href="<?= e(url('logout.php')) ?>">Logout</a>
-      <?php else: ?>
-        <a href="<?= e(url('index.php')) ?>">Home</a>
-        <a href="<?= e(url('login.php')) ?>">Login</a>
-        <a class="btn btn-small" href="<?= e(url('register.php')) ?>">Register</a>
-      <?php endif; ?>
+<?php if ($navRole && isset($navMenus[$navRole])): ?>
+<header class="sidebar">
+  <div class="side-top">
+    <a class="brand" href="<?= e(url(dashboard_path($navRole))) ?>"><?= waste_mark('Degradable', false) ?><span>TrashTalk</span></a>
+    <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="main-menu">Menu</button>
+  </div>
+  <div class="menu" id="main-menu">
+    <nav aria-label="Main menu">
+      <?php foreach ($navMenus[$navRole] as $navLabel => $navTarget): ?>
+        <?php if (isset($navTarget[0])): ?>
+          <?= $navLink($navLabel, $navTarget) ?>
+        <?php else: ?>
+          <span class="nav-group"><?= e($navLabel) ?></span>
+          <?php foreach ($navTarget as $navSubLabel => $navSubTarget): ?><?= $navLink($navSubLabel, $navSubTarget) ?><?php endforeach; ?>
+        <?php endif; ?>
+      <?php endforeach; ?>
+    </nav>
+    <div class="side-foot">
+      <a class="notif-link<?= $navCurrent === 'notifications.php' ? ' active' : '' ?>" href="<?= e(url('notifications.php')) ?>">
+        <?= icon('bell') ?><span>Notifications</span>
+        <span id="notif-count" class="notif-count"<?= $navUnread ? '' : ' hidden' ?>><?= (int)$navUnread ?></span>
+      </a>
+      <a href="<?= e(url('logout.php')) ?>"><?= icon('logout') ?><span>Logout</span></a>
+      <p class="who"><strong><?= e(current_name()) ?></strong><?= e($navRoleLabels[$navRole]) ?></p>
+    </div>
+  </div>
+</header>
+<?php else: ?>
+<header class="topbar">
+  <div class="container topbar-row">
+    <a class="brand" href="<?= e(url('index.php')) ?>"><?= waste_mark('Degradable', false) ?><span>TrashTalk</span></a>
+    <nav class="topbar-nav" aria-label="Main menu">
+      <a href="<?= e(url('index.php')) ?>">Home</a>
+      <a href="<?= e(url('login.php')) ?>">Login</a>
+      <a class="btn btn-sm" href="<?= e(url('register.php')) ?>">Register</a>
     </nav>
   </div>
 </header>
+<?php endif; ?>

@@ -1,105 +1,85 @@
 <?php
-// OWNER: Member 3
-require_once __DIR__ . '/../config/config.php';
-require_once __DIR__ . '/../config/database.php';
-require_once __DIR__ . '/../includes/functions.php';
+/**
+ * FILE    : api/chart_data.php
+ * OWNER   : Member 3
+ * WHO     : Administrator (logged in)
+ * KIND    : api
+ * PURPOSE : JSON feed for the analytics charts.
+ * TABLES  : waste_reports, areas, waste_types, users, report_status_log
+ * STATUS  : DONE (Member 3)
+ *
+ * ?chart=status|type|area|monthly|avg_time|top_users   ->  {"labels": [...], "values": [...]}
+ *   type      also sends "colors" (the lid colour of each waste type)
+ *   avg_time  sends hours from report to first completion per waste type, and "average" over all of them
+ */
 require_once __DIR__ . '/../includes/auth.php';
+require_login(ROLE_ADMIN);
 
-header('Content-Type: application/json; charset=utf-8');
+header('Content-Type: application/json');
 
-if (!is_logged_in() || current_role() !== ROLE_ADMIN) {
-    http_response_code(403);
-    echo json_encode(['error' => 'Unauthorized']);
-    exit;
-}
+$pdo  = db_main();
+$out  = ['labels' => [], 'values' => []];
+$rows = [];
+// Time from the report to the first "Completed" row in its timeline.
+$timesSql = "SELECT r.type_id, TIMESTAMPDIFF(MINUTE, r.created_at, MIN(l.changed_at)) / 60 AS hours
+             FROM waste_reports r
+             JOIN report_status_log l ON l.report_id = r.report_id AND l.new_status = 'Completed'
+             WHERE r.status = 'Completed'
+             GROUP BY r.report_id, r.type_id, r.created_at";
 
-try {
-    $main = db_main();
+switch (get('chart')) {
+    case 'status':
+        $counts = $pdo->query('SELECT status, COUNT(*) FROM waste_reports GROUP BY status')->fetchAll(PDO::FETCH_KEY_PAIR);
+        foreach (REPORT_STATUSES as $s) $rows[$s] = (int)($counts[$s] ?? 0);
+        break;
 
-    // 1. Reports by status
-    $statusRows = $main->query("
-        SELECT status, COUNT(*) AS total
-        FROM waste_reports
-        GROUP BY status
-        ORDER BY total DESC
-    ")->fetchAll();
+    case 'type':
+        $rows = $pdo->query('SELECT t.type_name, COUNT(r.report_id) AS n FROM waste_types t
+                             LEFT JOIN waste_reports r ON r.type_id = t.type_id
+                             GROUP BY t.type_id, t.type_name ORDER BY n DESC, t.type_name')->fetchAll(PDO::FETCH_KEY_PAIR);
+        $out['colors'] = array_map('waste_color', array_map('strval', array_keys($rows)));
+        break;
 
-    // 2. Reports by area
-    $areaRows = $main->query("
-        SELECT COALESCE(a.area_name, 'Unassigned') AS label, COUNT(r.report_id) AS total
-        FROM waste_reports r
-        LEFT JOIN areas a ON r.area_id = a.area_id
-        GROUP BY r.area_id, a.area_name
-        ORDER BY total DESC
-        LIMIT 10
-    ")->fetchAll();
+    case 'area':
+        $rows = $pdo->query('SELECT a.area_name, COUNT(r.report_id) AS n FROM areas a
+                             LEFT JOIN waste_reports r ON r.area_id = a.area_id
+                             GROUP BY a.area_id, a.area_name ORDER BY n DESC, a.area_name')->fetchAll(PDO::FETCH_KEY_PAIR);
+        break;
 
-    // 3. Reports by waste type
-    $typeRows = $main->query("
-        SELECT COALESCE(wt.type_name, 'Other') AS label, COUNT(r.report_id) AS total
-        FROM waste_reports r
-        LEFT JOIN waste_types wt ON r.type_id = wt.type_id
-        GROUP BY r.type_id, wt.type_name
-        ORDER BY total DESC
-    ")->fetchAll();
-
-    // 4. Collector completed tasks
-    $collectorRows = $main->query("
-        SELECT c.name AS label,
-               SUM(CASE WHEN r.status = 'Completed' THEN 1 ELSE 0 END) AS completed_count,
-               COUNT(cd.dispatch_id) AS total_dispatched
-        FROM collectors c
-        LEFT JOIN collector_dispatch cd ON c.collector_id = cd.collector_id AND cd.dispatch_status != 'Reassigned'
-        LEFT JOIN waste_reports r ON cd.report_id = r.report_id
-        GROUP BY c.collector_id, c.name
-        ORDER BY completed_count DESC, total_dispatched DESC
-        LIMIT 8
-    ")->fetchAll();
-
-    // 5. Daily reports trend (last 7 days)
-    $dailyRows = $main->query("
-        SELECT DATE(created_at) AS day_date, COUNT(*) AS total
-        FROM waste_reports
-        WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
-        GROUP BY DATE(created_at)
-        ORDER BY day_date ASC
-    ")->fetchAll();
-
-    // Optional engagement summary from db_engage if available
-    $engageSummary = [
-        'total_points_awarded' => 0,
-        'total_feedback' => 0
-    ];
-    if (function_exists('db_engage')) {
-        try {
-            $eng = db_engage();
-            $ptTbl = $eng->query("SHOW TABLES LIKE 'reward_points'")->fetchColumn();
-            if ($ptTbl) {
-                $engageSummary['total_points_awarded'] = (int)$eng->query("
-                    SELECT COALESCE(SUM(points), 0) FROM reward_points WHERE points > 0
-                ")->fetchColumn();
-            }
-            $fbTbl = $eng->query("SHOW TABLES LIKE 'feedback'")->fetchColumn();
-            if ($fbTbl) {
-                $engageSummary['total_feedback'] = (int)$eng->query("
-                    SELECT COUNT(*) FROM feedback
-                ")->fetchColumn();
-            }
-        } catch (Throwable $ignore) {
-            // Keep default engagement summary if table differs
+    case 'monthly':                                             // the last 12 months, empty months included
+        $counts = $pdo->query("SELECT DATE_FORMAT(created_at, '%Y-%m') AS ym, COUNT(*) FROM waste_reports
+                               WHERE created_at >= DATE_FORMAT(CURDATE() - INTERVAL 11 MONTH, '%Y-%m-01') GROUP BY ym")->fetchAll(PDO::FETCH_KEY_PAIR);
+        $first = new DateTime('first day of this month');
+        for ($i = 11; $i >= 0; $i--) {
+            $month = (clone $first)->modify("-$i months");
+            $rows[$month->format('M Y')] = (int)($counts[$month->format('Y-m')] ?? 0);
         }
-    }
+        break;
 
-    echo json_encode([
-        'ok' => true,
-        'by_status' => $statusRows,
-        'by_area' => $areaRows,
-        'by_type' => $typeRows,
-        'by_collector' => $collectorRows,
-        'daily_trend' => $dailyRows,
-        'engagement' => $engageSummary
-    ]);
-} catch (Throwable $ex) {
-    http_response_code(500);
-    echo json_encode(['error' => 'Failed to load analytics data']);
+    case 'avg_time':
+        $sql  = "SELECT t.type_name, ROUND(AVG(x.hours), 1) AS h FROM ($timesSql) x
+                 JOIN waste_types t ON t.type_id = x.type_id GROUP BY t.type_id, t.type_name ORDER BY h DESC";
+        $rows = $pdo->query($sql)->fetchAll(PDO::FETCH_KEY_PAIR);
+        $sql  = "SELECT ROUND(AVG(x.hours), 1) FROM ($timesSql) x";
+        $average = $pdo->query($sql)->fetchColumn();
+        $out['average'] = $average === null ? null : (float)$average;
+        break;
+
+    case 'top_users':
+        foreach ($pdo->query('SELECT u.name, COUNT(*) AS n FROM waste_reports r JOIN users u ON u.user_id = r.user_id
+                              GROUP BY u.user_id, u.name ORDER BY n DESC, u.name LIMIT 5')->fetchAll() as $r) {
+            $out['labels'][] = $r['name'];                      // two citizens can have the same name, so no key => value list here
+            $out['values'][] = (int)$r['n'];
+        }
+        break;
+
+    default:
+        http_response_code(400);
+        exit(json_encode(['error' => 'Unknown chart']));
 }
+
+foreach ($rows as $label => $value) {
+    $out['labels'][] = (string)$label;
+    $out['values'][] = (float)$value;
+}
+echo json_encode($out);

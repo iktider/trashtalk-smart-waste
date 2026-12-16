@@ -3,108 +3,86 @@
  * FILE    : admin/events.php
  * OWNER   : Member 4
  * WHO     : Administrator (logged in)
- * KIND    : page and POST action
- * PURPOSE : List, create, edit and remove upcoming community clean-up events.
- * TABLES  : trashtalk_engage.cleanup_events, event_participants, trashtalk_main.areas
- * USES    : auth.php, database.php, functions.php
- * TODO    :
- *   1. List events with area and registration count.
- *   2. Link to event creation, editing and attendance management.
- *   3. Allow deletion only for future events.
+ * KIND    : page
+ * PURPOSE : Admin list of clean-up events.
+ * TABLES  : cleanup_events, event_participants, trashtalk_main.areas
+ * USES    : notification_helper.php, functions.php paginate()
+ * STATUS  : DONE (Member 4)
  */
 require_once __DIR__ . '/../includes/auth.php';
 require_login(ROLE_ADMIN);
+require_once __DIR__ . '/../includes/notification_helper.php';
 
 $pdo = db_engage();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_verify();
-    $eventId = (int) post('event_id');
-
-    try {
-        if (post('action') !== 'delete' || $eventId <= 0) {
-            throw new RuntimeException('Choose a valid event to delete.');
+    $id = (int)post('event_id');
+    $st = $pdo->prepare('SELECT title, event_date > NOW() AS upcoming FROM cleanup_events WHERE event_id = ?');
+    $st->execute([$id]);
+    $event = $st->fetch();
+    if (!$event) {
+        flash_set('error', 'That event does not exist.');
+    } else {
+        $st = $pdo->prepare('SELECT user_id FROM event_participants WHERE event_id = ?');
+        $st->execute([$id]);
+        $joined = $st->fetchAll(PDO::FETCH_COLUMN);
+        $pdo->prepare('DELETE FROM cleanup_events WHERE event_id = ?')->execute([$id]);      // participants go with it (cascade)
+        if ($event['upcoming']) {
+            foreach ($joined as $userId) notify((int)$userId, ROLE_USER, 'The event "' . $event['title'] . '" was cancelled.');
         }
-
-        $pdo->beginTransaction();
-        $eventStatement = $pdo->prepare(
-            'SELECT event_date FROM cleanup_events WHERE event_id = ? FOR UPDATE'
-        );
-        $eventStatement->execute([$eventId]);
-        $eventDate = $eventStatement->fetchColumn();
-
-        if (!$eventDate) {
-            throw new RuntimeException('Event not found.');
-        }
-        if (strtotime($eventDate) <= time()) {
-            throw new RuntimeException('Past events cannot be deleted.');
-        }
-
-        $pdo->prepare('DELETE FROM cleanup_events WHERE event_id = ?')->execute([$eventId]);
-        $pdo->commit();
-        flash_set('success', 'Event deleted. Its registrations were also removed.');
-    } catch (Throwable $exception) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        flash_set(
-            'error',
-            $exception instanceof RuntimeException
-                ? $exception->getMessage()
-                : 'Could not delete the event. Please try again.'
-        );
+        flash_set('success', 'Event "' . $event['title'] . '" deleted.');
     }
-
     redirect('admin/events.php');
 }
 
+$p = paginate((int)$pdo->query('SELECT COUNT(*) FROM cleanup_events')->fetchColumn());
 $events = $pdo->query(
-    'SELECT ev.*, a.area_name,
-            (SELECT COUNT(*) FROM event_participants ep WHERE ep.event_id = ev.event_id) AS joined
-       FROM cleanup_events ev
-       JOIN trashtalk_main.areas a ON a.area_id = ev.area_id
-      ORDER BY ev.event_date DESC, ev.event_id DESC'
+    "SELECT ev.event_id, ev.title, ev.event_date, ev.max_volunteers, ev.event_date > NOW() AS upcoming, a.area_name,
+            (SELECT COUNT(*) FROM event_participants ep WHERE ep.event_id = ev.event_id) AS joined,
+            (SELECT COUNT(*) FROM event_participants ep WHERE ep.event_id = ev.event_id AND ep.attended = 1) AS attended
+     FROM cleanup_events ev JOIN trashtalk_main.areas a ON a.area_id = ev.area_id
+     ORDER BY upcoming DESC, CASE WHEN ev.event_date > NOW() THEN ev.event_date END, ev.event_date DESC
+     LIMIT {$p['limit']} OFFSET {$p['offset']}"
 )->fetchAll();
 
 $pageTitle = 'Manage Events';
-$extraCss = ['engage.css'];
-$extraJs = ['notifications.js'];
+$extraCss  = ['engage.css'];
 require_once __DIR__ . '/../includes/header.php';
 ?>
-<div class="page-heading">
-  <h1>Community events</h1>
-  <a class="btn" href="<?= e(url('admin/event_form.php')) ?>">Create event</a>
+<div class="page-head">
+  <div><h1>Clean-up events</h1><p>A citizen who attends gets <?= (int)POINTS_PER_EVENT ?> points and the Event Volunteer badge.</p></div>
+  <a class="btn" href="<?= e(url('admin/event_form.php')) ?>">Add event</a>
 </div>
-<div class="table-wrap">
+
+<div class="card table-wrap">
+<?php if (!$events): ?>
+  <div class="empty-state"><strong>No events yet</strong>Add one and citizens can join it.</div>
+<?php else: ?>
   <table>
-    <thead>
-      <tr><th>Event</th><th>Area</th><th>Date</th><th>Volunteers</th><th>Actions</th></tr>
-    </thead>
+    <thead><tr><th>Event</th><th>Area</th><th>Date</th><th class="num-col">Joined</th><th class="num-col">Attended</th><th>Actions</th></tr></thead>
     <tbody>
-      <?php foreach ($events as $event): ?>
-        <tr>
-          <td><?= e($event['title']) ?></td>
-          <td><?= e($event['area_name']) ?></td>
-          <td><?= e(fmt_date($event['event_date'])) ?></td>
-          <td><?= e($event['joined']) ?> / <?= e($event['max_volunteers']) ?></td>
-          <td>
-            <a href="<?= e(url('admin/event_form.php?id=' . $event['event_id'])) ?>">Edit</a>
-            · <a href="<?= e(url('admin/event_attendance.php?event_id=' . $event['event_id'])) ?>">Attendance</a>
-            <?php if (strtotime($event['event_date']) > time()): ?>
-              <form class="inline-form" method="post" onsubmit="return confirm('Delete this event and its registrations?')">
-                <?= csrf_field() ?>
-                <input type="hidden" name="action" value="delete">
-                <input type="hidden" name="event_id" value="<?= e($event['event_id']) ?>">
-                <button class="link-danger" type="submit">Delete</button>
-              </form>
-            <?php endif; ?>
-          </td>
-        </tr>
-      <?php endforeach; ?>
-      <?php if (!$events): ?>
-        <tr><td colspan="5">No events created yet.</td></tr>
-      <?php endif; ?>
+    <?php foreach ($events as $ev): ?>
+      <tr>
+        <td><strong><?= e($ev['title']) ?></strong></td>
+        <td><?= e($ev['area_name']) ?></td>
+        <td><?= e(fmt_date($ev['event_date'])) ?><small><?= $ev['upcoming'] ? 'Upcoming' : 'Finished' ?></small></td>
+        <td class="num-col"><?= (int)$ev['joined'] ?> / <?= (int)$ev['max_volunteers'] ?></td>
+        <td class="num-col"><?= (int)$ev['attended'] ?></td>
+        <td><div class="row-actions">
+          <a class="btn btn-sm" href="<?= e(url('admin/event_attendance.php?id=' . (int)$ev['event_id'])) ?>">Attendance</a>
+          <a class="btn btn-sm btn-secondary" href="<?= e(url('admin/event_form.php?id=' . (int)$ev['event_id'])) ?>">Edit</a>
+          <form method="post" action="<?= e(url('admin/events.php')) ?>">
+            <?= csrf_field() ?>
+            <input type="hidden" name="event_id" value="<?= (int)$ev['event_id'] ?>">
+            <button class="btn btn-sm btn-danger" type="submit" data-confirm="Delete the event <?= e($ev['title']) ?>? <?= (int)$ev['joined'] ?> citizen(s) joined it.">Delete</button>
+          </form>
+        </div></td>
+      </tr>
+    <?php endforeach; ?>
     </tbody>
   </table>
+  <?= pagination_links($p) ?>
+<?php endif; ?>
 </div>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

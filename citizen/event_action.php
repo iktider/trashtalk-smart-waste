@@ -3,115 +3,66 @@
  * FILE    : citizen/event_action.php
  * OWNER   : Member 4
  * WHO     : Citizen (logged in)
- * KIND    : POST action
- * PURPOSE : Register for or cancel a community clean-up event.
- * TABLES  : trashtalk_engage.cleanup_events, event_participants, notifications
+ * KIND    : action (POST only)
+ * PURPOSE : Join or leave an event.
+ * TABLES  : event_participants, cleanup_events
  * USES    : notification_helper.php
- * TODO    :
- *   1. Allow joining only future events that have available capacity.
- *   2. Prevent duplicate registrations and prevent cancelling after attendance.
- *   3. Notify the citizen after a successful registration change.
+ * STATUS  : DONE (Member 4)
+ *
+ * The event row is locked while the places are counted, so two citizens cannot take the last place together.
+ * A citizen who is already marked as attended cannot leave (leaving and joining again would give the points twice).
  */
 require_once __DIR__ . '/../includes/auth.php';
 require_login(ROLE_USER);
 require_once __DIR__ . '/../includes/notification_helper.php';
 
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    http_response_code(405);
-    exit('POST only');
-}
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') { http_response_code(405); exit('POST only'); }
 csrf_verify();
 
-$eventId = (int) post('event_id');
+$id     = (int)post('event_id');
 $action = post('action');
-$userId = current_id();
-$pdo = db_engage();
-$message = '';
+$me     = current_id();
+$pdo    = db_engage();
+$error  = '';
 
+$pdo->beginTransaction();
 try {
-    if ($eventId <= 0) {
-        throw new RuntimeException('Choose a valid event.');
-    }
-
-    // Locking the event row serializes registrations and protects the capacity check.
-    $pdo->beginTransaction();
-    $eventStatement = $pdo->prepare(
-        'SELECT event_id, title, event_date, max_volunteers
-           FROM cleanup_events
-          WHERE event_id = ? FOR UPDATE'
-    );
-    $eventStatement->execute([$eventId]);
-    $event = $eventStatement->fetch();
+    $st = $pdo->prepare('SELECT title, event_date, max_volunteers, event_date > NOW() AS upcoming FROM cleanup_events WHERE event_id = ? FOR UPDATE');
+    $st->execute([$id]);
+    $event = $st->fetch();
 
     if (!$event) {
-        throw new RuntimeException('Event not found.');
-    }
-
-    if ($action === 'join') {
-        if (strtotime($event['event_date']) <= time()) {
-            throw new RuntimeException('This event has already started.');
-        }
-
-        $existingStatement = $pdo->prepare(
-            'SELECT 1 FROM event_participants WHERE event_id = ? AND user_id = ?'
-        );
-        $existingStatement->execute([$eventId, $userId]);
-        if ($existingStatement->fetchColumn()) {
-            throw new RuntimeException('You have already joined this event.');
-        }
-
-        $countStatement = $pdo->prepare(
-            'SELECT COUNT(*) FROM event_participants WHERE event_id = ?'
-        );
-        $countStatement->execute([$eventId]);
-        if ((int) $countStatement->fetchColumn() >= (int) $event['max_volunteers']) {
-            throw new RuntimeException('This event is full.');
-        }
-
-        $pdo->prepare(
-            'INSERT INTO event_participants (event_id, user_id) VALUES (?, ?)'
-        )->execute([$eventId, $userId]);
-        $message = 'You joined the event: ' . $event['title'] . '.';
+        $error = 'That event does not exist any more.';
+    } elseif (!$event['upcoming']) {
+        $error = 'This event has already started.';
+    } elseif ($action === 'join') {
+        $st = $pdo->prepare('SELECT COUNT(*) AS joined, COALESCE(SUM(user_id = ?), 0) AS mine FROM event_participants WHERE event_id = ?');
+        $st->execute([$me, $id]);
+        $now = $st->fetch();
+        if ($now['mine'])                                                 $error = 'You already joined this event.';
+        elseif ((int)$now['joined'] >= (int)$event['max_volunteers'])     $error = 'This event is full.';
+        else $pdo->prepare('INSERT INTO event_participants (event_id, user_id) VALUES (?, ?)')->execute([$id, $me]);
     } elseif ($action === 'cancel') {
-        if (strtotime($event['event_date']) <= time()) {
-            throw new RuntimeException('You can no longer cancel this event.');
-        }
-
-        $deleteStatement = $pdo->prepare(
-            'DELETE FROM event_participants
-              WHERE event_id = ? AND user_id = ? AND attended = 0'
-        );
-        $deleteStatement->execute([$eventId, $userId]);
-
-        if ($deleteStatement->rowCount() !== 1) {
-            throw new RuntimeException('Registration not found or attendance has already been recorded.');
-        }
-
-        $message = 'You cancelled your registration for: ' . $event['title'] . '.';
+        $st = $pdo->prepare('DELETE FROM event_participants WHERE event_id = ? AND user_id = ? AND attended = 0');
+        $st->execute([$id, $me]);
+        if ($st->rowCount() !== 1) $error = 'You cannot leave this event.';
     } else {
-        throw new RuntimeException('Invalid event action.');
+        $error = 'Unknown action.';
     }
-
-    $pdo->commit();
-
-    try {
-        notify($userId, 'user', $message);
-    } catch (Throwable $notificationError) {
-        error_log('TrashTalk event notification failed: ' . $notificationError->getMessage());
-    }
-
-    flash_set('success', $message);
-} catch (Throwable $exception) {
-    if ($pdo->inTransaction()) {
-        $pdo->rollBack();
-    }
-
-    flash_set(
-        'error',
-        $exception instanceof RuntimeException
-            ? $exception->getMessage()
-            : 'Could not update your event registration. Please try again.'
-    );
+    $error === '' ? $pdo->commit() : $pdo->rollBack();
+} catch (Throwable $ex) {
+    $pdo->rollBack();
+    error_log('Event action: ' . $ex->getMessage());
+    $error = 'Could not save your choice. Please try again.';
 }
 
+if ($error !== '') {
+    flash_set('error', $error);
+} elseif ($action === 'join') {
+    notify($me, ROLE_USER, 'You joined "' . $event['title'] . '" on ' . fmt_date($event['event_date']) . '.');
+    flash_set('success', 'You joined "' . $event['title'] . '".');
+} else {
+    notify($me, ROLE_USER, 'You cancelled your place at "' . $event['title'] . '".');
+    flash_set('success', 'You left "' . $event['title'] . '".');
+}
 redirect('citizen/events.php');

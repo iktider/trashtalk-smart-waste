@@ -1,6 +1,7 @@
 <?php
 /** includes/footer.php  -  PAGE BOTTOM (owner: Member 1). Closes what header.php opened. */
 $extraJs = $extraJs ?? [];
+if (is_logged_in()) $extraJs[] = 'notifications.js';        // M4: keeps the unread number in the menu fresh
 ?>
 </main>
 <footer class="site-footer">

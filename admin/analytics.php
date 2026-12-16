@@ -1,60 +1,53 @@
 <?php
-// OWNER: Member 3
-require_once __DIR__ . '/../config/config.php';
-require_once __DIR__ . '/../config/database.php';
-require_once __DIR__ . '/../includes/functions.php';
+/**
+ * FILE    : admin/analytics.php
+ * OWNER   : Member 3
+ * WHO     : Administrator (logged in)
+ * KIND    : page
+ * PURPOSE : Charts for the administrator: by status, by waste type, by area, monthly trend,
+ *           average resolution time and the top 5 contributors.
+ * TABLES  : (via api/chart_data.php)
+ * USES    : assets/js/charts.js (plain JavaScript, no chart library)
+ * STATUS  : DONE (Member 3)
+ * Each  <div data-chart="name" data-kind="bars|columns">  is filled by charts.js.
+ */
 require_once __DIR__ . '/../includes/auth.php';
-
 require_login(ROLE_ADMIN);
-$extraCss = ['dispatch.css'];
-$extraJs = ['charts.js'];
 
+$pageTitle = 'Analytics';
+$extraCss  = ['dispatch.css'];
+$extraJs   = ['charts.js'];
 require_once __DIR__ . '/../includes/header.php';
 ?>
-<div class="container dispatch-wrap">
-    <div class="page-head">
-        <h2>Waste &amp; Dispatch Analytics</h2>
-        <a href="dashboard.php" class="btn btn-sm">Back to Dashboard</a>
-    </div>
+<div class="page-head"><div><h1>Analytics</h1><p>Counted live from all reports.</p></div></div>
 
-    <div class="kpi-grid" id="analytics-engagement-kpis">
-        <div class="kpi-card">
-            <span class="kpi-label">Total Reward Points</span>
-            <strong class="kpi-val" id="kpi-points">0</strong>
-        </div>
-        <div class="kpi-card">
-            <span class="kpi-label">Citizen Feedback Count</span>
-            <strong class="kpi-val" id="kpi-feedback">0</strong>
-        </div>
-    </div>
-
-    <div class="chart-grid">
-        <div class="chart-card">
-            <h3>Reports by Area</h3>
-            <canvas id="chart-by-area" width="460" height="240"></canvas>
-        </div>
-
-        <div class="chart-card">
-            <h3>Reports by Waste Type</h3>
-            <canvas id="chart-by-type" width="460" height="240"></canvas>
-        </div>
-
-        <div class="chart-card">
-            <h3>Reports by Status</h3>
-            <canvas id="chart-by-status" width="460" height="240"></canvas>
-        </div>
-
-        <div class="chart-card">
-            <h3>Collector Task Completion</h3>
-            <canvas id="chart-by-collector" width="460" height="240"></canvas>
-        </div>
-
-        <div class="chart-card chart-card-wide">
-            <h3>Last 7 Days Report Trend</h3>
-            <canvas id="chart-daily-trend" width="940" height="240"></canvas>
-        </div>
-    </div>
-
-    <div id="analytics-fallback-msg" class="alert alert-danger" style="display:none;"></div>
+<div class="chart-grid">
+  <section class="card wide">
+    <h2>Reports per month</h2>
+    <div data-chart="monthly" data-kind="columns" data-unit="reports"></div>
+  </section>
+  <section class="card">
+    <h2>Average resolution time</h2>
+    <p class="figure" id="avg-time">-</p>
+    <p class="muted">From the report to the finished cleanup, by waste type.</p>
+    <div data-chart="avg_time" data-kind="bars" data-unit="hours"></div>
+  </section>
+  <section class="card">
+    <h2>Reports by status</h2>
+    <div data-chart="status" data-kind="bars" data-unit="reports"></div>
+  </section>
+  <section class="card">
+    <h2>Reports by waste type</h2>
+    <div data-chart="type" data-kind="bars" data-unit="reports"></div>
+  </section>
+  <section class="card">
+    <h2>Reports by area</h2>
+    <div data-chart="area" data-kind="bars" data-unit="reports"></div>
+  </section>
+  <section class="card">
+    <h2>Top 5 contributors</h2>
+    <p class="muted">Citizens with the most reports.</p>
+    <div data-chart="top_users" data-kind="bars" data-unit="reports"></div>
+  </section>
 </div>
 <?php require_once __DIR__ . '/../includes/footer.php'; ?>

@@ -1,24 +1,13 @@
 /* assets/css/auth.css | OWNER: Member 1
    Styles for login.php, register.php, forgot_password.php, reset_password.php, admin_register.php */
-.auth-wrap { display: flex; justify-content: center; padding: 20px 0 40px; }
-.auth-card { width: min(440px, 100%); }
-.auth-card h1 { margin-bottom: 4px; text-align: center; }
-.auth-sub { text-align: center; color: var(--muted); margin: 0 0 18px; }
-
-.auth-tabs { display: flex; gap: 6px; margin-bottom: 18px; background: #eef2f6; padding: 4px; border-radius: 10px; }
-.auth-tab { flex: 1; text-align: center; padding: 8px 4px; border-radius: 8px; text-decoration: none; color: var(--navy); font-weight: 600; font-size: .92rem; }
-.auth-tab:hover { background: #dfe7ee; }
-.auth-tab.active { background: var(--green); color: #fff; }
-
-.auth-card .btn-block { display: block; width: 100%; margin-top: 18px; padding: 11px; font-size: 1rem; }
-.auth-help { display: block; color: var(--muted); margin-top: 4px; font-size: .82rem; }
-.auth-links { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; font-size: .9rem; text-align: center; color: var(--muted); }
-.field-error { color: var(--danger); font-size: .82rem; margin-top: 4px; }
-input.invalid { border-color: var(--danger); background: #fff6f7; }
-
-/* POLISH (Member 1) */
-.auth-card { box-shadow: 0 10px 30px rgba(38, 70, 83, .12); }
-.auth-card input:focus { border-color: var(--green); outline: 3px solid rgba(42, 157, 143, .25); outline-offset: 0; }
-.auth-links a { color: var(--green-dark); }
-.auth-tabs .auth-tab:focus-visible { outline-offset: 0; }
-@media (max-width: 480px) { .auth-wrap { padding-top: 0; } .auth-card { padding: 16px; } }
+.auth-wrap { display: flex; justify-content: center; padding: 24px 0 40px; }
+.auth-card { width: min(430px, 100%); padding: 28px; }
+.auth-card h1 { margin-bottom: 4px; } .auth-sub { color: var(--muted); margin: 0 0 20px; }
+.auth-tabs { display: flex; gap: 4px; margin-bottom: 18px; background: #e8ede7; padding: 4px; border-radius: 8px; }
+.auth-tab { flex: 1; text-align: center; padding: 7px 4px; border-radius: 5px; text-decoration: none; color: var(--ink); font-weight: 600; font-size: 14px; }
+.auth-tab:hover { background: #dbe3da; } .auth-tab.active { background: var(--surface); color: var(--green); }
+.auth-card .btn-block { margin-top: 22px; }
+.auth-help { display: block; color: var(--muted); margin-top: 5px; font-size: 13px; }
+.auth-links { display: flex; flex-direction: column; gap: 8px; margin-top: 20px; font-size: 14px; color: var(--muted); }
+input.invalid { border-color: var(--danger); background: #fff8f7; }
+@media (max-width: 480px) { .auth-wrap { padding-top: 0; } .auth-card { padding: 20px; } }
