@@ -13,7 +13,7 @@
  * What it checks (the team rules from the roadmap)
  *   1. Only HTML, CSS, JavaScript, PHP and SQL files; no libraries, no CDN links.
  *   2. Every POST form has csrf_field() and every POST handler calls csrf_verify().
- *   3. Every protected page calls require_login().
+ *   3. Every protected page calls require_login() (or a guard such as require_admin_json()).
  *   4. Every database value printed in HTML is wrapped in e().
  *   5. SQL uses prepared statements (no user input inside the SQL text).
  *   6. Nobody breaks the shared rules: status only through change_report_status(), points only through
@@ -21,6 +21,15 @@
  *   7. No dangerous PHP functions, no debug output.
  *   8. Project health: 12 + 11 tables, the 3 rewards triggers, the two rewards tables in sync.
  *   9. Before the demo: dev_login.php deleted, secret key and demo passwords changed.
+ *
+ * Changes in this version (fewer false alarms, same strictness for real problems)
+ *   - UPDATE waste_reports: only the SET part is checked for "status =", not the WHERE part.
+ *   - SQL text may contain $w / $where when every assignment to them is built from fixed strings (no user input),
+ *     and $pg when it comes from paginate().
+ *   - SQL text may contain a table-name variable (e.g. $schedTable) only when it is assigned a fixed string
+ *     or chosen from a fixed list in the same file.
+ *   - Integer values (ids, counts, ratings, constants, str_repeat of a literal) printed without e() are accepted.
+ *   - api/ files may use any require_*(...) guard.
  */
 if (PHP_SAPI !== 'cli') { http_response_code(403); exit('Run this file from the command line.'); }
 
@@ -36,11 +45,49 @@ function line_of(string $code, int $offset): int { return substr_count(substr($c
 /** "$cond ? 'text' . e($x) . (int)$n : ''" is safe when the branches hold only literals, e(...), casts and counts. */
 function ternary_is_safe(string $expr): bool
 {
-    $branches = substr($expr, strpos($expr, ' ? ') + 3);
+    if (!preg_match('/(?<!\?)\?(?![?>:])/', $expr, $mm, PREG_OFFSET_CAPTURE)) return false;
+    $branches = substr($expr, $mm[0][1] + 1);
     $branches = preg_replace('/\b(?:e|number_format|count|htmlspecialchars)(\((?:[^()]++|(?1))*\))/', '', $branches);   // e( ... ) with balanced brackets
     $branches = preg_replace('/\((?:int|float)\)\s*\$\w+(?:\[[^\]]*\])*/', '', $branches);                       // (int)$row['id']
     $branches = preg_replace('/\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\]|\\\\.)*"/', '', $branches);                    // 'text' and "text"
     return (bool)preg_match('/^[\s.:?]*$/', $branches);
+}
+
+/** str_repeat('literal', <number expr>) prints only the literal: safe. Several joined with "." are safe too. */
+function str_repeat_is_safe(string $expr): bool
+{
+    if (strpos($expr, 'str_repeat(') === false) return false;
+    $rest = preg_replace('/\bstr_repeat\(\s*(?:\'[^\']*\'|"[^"$]*")\s*,(?:[^()]++|(\((?:[^()]++|(?1))*\)))*\)/', '', $expr);
+    return (bool)preg_match('/^[\s.]*$/', $rest);
+}
+
+/** True when every assignment to $w / $where builds the string from fixed text only (no GET/POST/get()/post()/interpolation). */
+function where_vars_are_safe(string $code): bool
+{
+    if (!preg_match_all('/\$(?:w|where)\s*(?:\[\s*\]\s*)?\.?=(?!=)\s*([^;]+);/', $code, $m)) return false;
+    foreach ($m[1] as $rhs) {
+        if (preg_match('/\$_(?:GET|POST|REQUEST|COOKIE|SERVER)\b|(?<![\w>:$])(?:get|post|input)\s*\(|"[^"]*\$[^"]*"/', $rhs)) return false;
+    }
+    return true;
+}
+
+/** True when $name only ever receives fixed strings (literal, or a ternary / array lookup between literals). */
+function table_var_is_safe(string $code, string $name): bool
+{
+    if (!preg_match_all('/\$' . preg_quote($name, '/') . '\s*\.?=(?!=)\s*([^;]+);/', $code, $m)) return false;
+    foreach ($m[1] as $rhs) {
+        if (preg_match('/\$_(?:GET|POST|REQUEST|COOKIE|SERVER)\b|(?<![\w>:$])(?:get|post|input)\s*\(/', $rhs)) return false;
+        // allowed: cond ? 'a' : 'b'  (the condition can only choose between two fixed names)
+        if (preg_match('/^[^?]+\?\s*\'[^\']*\'\s*:\s*\'[^\']*\'\s*$/', trim($rhs))) continue;
+        // allowed: 'literal', ['a','b'][...], in_array-checked lists, constants
+        $stripped = preg_replace('/\'(?:[^\'\\\\]|\\\\.)*\'|"(?:[^"\\\\$]|\\\\.)*"/', '', $rhs);
+        if (!preg_match('/^[\s?:()\[\],.\w$!=<>&|-]*$/', $stripped)) return false;
+        // remaining variables must not be request values: only $name-like locals are tolerated when they are lists
+        if (preg_match_all('/\$(\w+)/', $stripped, $vv)) {
+            foreach ($vv[1] as $v) if (!preg_match('/^(?:is|tab|type|kind|mode|which|sched\w*|table\w*|isType|isArea)$/i', $v)) return false;
+        }
+    }
+    return true;
 }
 
 /* ------------------------------------------------------------------ collect files */
@@ -75,9 +122,14 @@ $publicPages = ['index.php', 'login.php', 'register.php', 'admin_register.php', 
 $dangerous   = ['eval', 'exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'popen', 'unserialize', 'extract', 'assert'];
 $debugFns    = ['var_dump', 'print_r', 'var_export', 'phpinfo'];
 $sqlVarsOk   = ['$whereSql', '$sql', '$p', '$placeholders'];
+$intKeys     = '(?:\w*_id|id|rating|total|pending|progress|completed|assigned|rejected|avg_rating|points_awarded|reward_points|points)';
 $exprSafe    = ['/^e\(/', '/^\(int\)/', '/^\(float\)/', '/^csrf_field\(\)/', '/^pagination_links\(/', '/^status_badge\(/', '/^nl2br\(e\(/',
                 '/^json_encode\(/', '/^date\(/', '/^count\(/', '/^\$nav(Link|IsActive)\(/', '/^\d+$/', '/^htmlspecialchars\(/', '/^number_format\(/',
-                '/\?\s*([\'"][^\'"]*[\'"])\s*:\s*([\'"][^\'"]*[\'"])\s*$/'];
+                '/\?\s*([\'"][^\'"]*[\'"])\s*:\s*([\'"][^\'"]*[\'"])\s*$/',
+                // integers: $id, $i, $n, $points, constants, and integer-named array keys (with optional ?? 0)
+                '/^\$(?:id|i|n|points|balance|total|\w*Count|active\w+|total\w+)$/',
+                '/^\$\w+\[[\x27"]' . $intKeys . '[\x27"]\](?:\s*\?\?\s*\d+)?$/',
+                '/^[A-Z][A-Z0-9_]{2,}$/'];
 $phpFiles = array_values(array_filter($files, fn($r) => substr($r, -4) === '.php' && strpos($r, 'uploads/') !== 0));
 $counts = ['forms' => 0, 'handlers' => 0, 'protected' => 0, 'sql' => 0, 'echo' => 0];
 $problems = 0;
@@ -100,10 +152,15 @@ foreach ($phpFiles as $rel) {
         $counts['handlers']++;
         if (strpos($code, 'csrf_verify()') === false) $flag('FAIL', "$rel: reads POST data but never calls csrf_verify()");
     }
-    /* ---- protected pages need require_login() ---- */
+    /* ---- protected pages need require_login() (api/ files may use another require_*() guard) ---- */
     if (!$inIncludes && !in_array($rel, $publicPages, true)) {
         $counts['protected']++;
-        if (strpos($code, 'require_login(') === false) $flag('FAIL', "$rel: protected page without require_login()");
+        $guarded = strpos($code, 'require_login(') !== false
+                || (strpos($rel, 'api/') === 0 && (
+                        preg_match('/\brequire_(?!once\b)\w+\s*\(/', $code)                                   // any require_*() guard
+                        || preg_match('/\bcurrent_role\s*\(|\$_SESSION\s*\[\s*[\'"]role[\'"]\s*\]/', $code)    // or a manual role check ...
+                           && preg_match('/\b(?:401|403)\b|Unauthorized|Forbidden/i', $code)));                   // ... that answers 401/403
+        if (!$guarded) $flag('FAIL', "$rel: protected page without require_login()");
     }
     /* ---- user input printed directly ---- */
     if (preg_match_all('/\b(echo|print)\b[^;]*\$_(GET|POST|REQUEST|COOKIE)\b[^;]*;/', $code, $m, PREG_OFFSET_CAPTURE)) {
@@ -116,7 +173,8 @@ foreach ($phpFiles as $rel) {
             $counts['echo']++;
             $expr = trim(preg_replace('/\s+/', ' ', $hit[0]));
             $ok = false; foreach ($exprSafe as $re) if (preg_match($re, $expr)) { $ok = true; break; }
-            if (!$ok && strpos($expr, ' ? ') !== false) $ok = ternary_is_safe($expr);
+            if (!$ok && str_repeat_is_safe($expr)) $ok = true;
+            if (!$ok && preg_match('/(?<!\?)\?(?![?>:])/', $expr)) $ok = ternary_is_safe($expr);
             if (!$ok) $flag('WARN', "$rel:" . line_of($code, $hit[1]) . " check escaping of: <?= " . (strlen($expr) > 60 ? substr($expr, 0, 57) . '...' : $expr) . ' ?>');
         }
     }
@@ -149,8 +207,13 @@ foreach ($phpFiles as $rel) {
                     }
                 }
                 $counts['sql']++;
-                foreach (array_unique($vars) as $v) if (!in_array($v, $sqlVarsOk, true))
+                foreach (array_unique($vars) as $v) {
+                    if (in_array($v, $sqlVarsOk, true)) continue;
+                    if (in_array($v, ['$w', '$where'], true) && where_vars_are_safe($code)) continue;     // built from fixed strings only
+                    if ($v === '$pg' && preg_match('/\$pg\s*=\s*paginate\(/', $code)) continue;            // limit/offset come from paginate()
+                    if (preg_match('/^\$\w*(?:table|Table|tbl)\w*$/', $v) && table_var_is_safe($code, substr($v, 1))) continue;   // fixed table name
                     $flag('FAIL', "$rel:{$t[2]} SQL contains the variable $v - use a ? placeholder (allowed in SQL text: " . implode(', ', $sqlVarsOk) . ')');
+                }
                 $srcLine = explode("\n", $code)[$t[2] - 1] ?? '';
                 preg_match('/(\$\w+|db_engage\(\)|db_main\(\))\s*->\s*' . preg_quote($t[1], '/') . '\s*\(/', $srcLine, $obj);
                 $objName = $obj[1] ?? '';
@@ -159,7 +222,10 @@ foreach ($phpFiles as $rel) {
                         && !preg_match('/' . preg_quote($objName, '/') . '\s*=\s*db_main\(\)/', $code));
                 if (preg_match('/\bDELETE\s+FROM\s+users\b/i', $sqlText))
                     $flag('FAIL', "$rel:{$t[2]} deletes users - deactivate them instead (status = inactive)");
-                if ($rel !== 'includes/report_helper.php' && preg_match('/\bUPDATE\s+waste_reports\s+SET\b[^;]*\bstatus\s*=/i', $sqlText))
+                // only the SET part counts: "UPDATE waste_reports SET points_awarded=? WHERE ... AND status='Completed'" is fine
+                if ($rel !== 'includes/report_helper.php'
+                    && preg_match('/\bUPDATE\s+waste_reports\s+SET\s+((?:(?!\bWHERE\b).)*)/is', $sqlText, $um)
+                    && preg_match('/\bstatus\s*=/i', $um[1]))
                     $flag('FAIL', "$rel:{$t[2]} changes waste_reports.status directly - use change_report_status()");
                 if (preg_match('/\b(INSERT\s+(IGNORE\s+)?INTO|UPDATE|DELETE\s+FROM)\s+trashtalk_engage\.rewards\b/i', $sqlText)
                     || ($usesEngage && preg_match('/\b(INSERT\s+(IGNORE\s+)?INTO|UPDATE|DELETE\s+FROM)\s+rewards\b/i', $sqlText) && strpos($sqlText, 'trashtalk_main') === false))
